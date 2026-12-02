@@ -2,12 +2,12 @@
 // Buraya yalnızca Firebase Web uygulama ayarlarını yapıştır.
 // Firebase web config ve API key public tanımlayıcılardır; Admin JSON / private key değildir.
 export const firebaseConfig = {
-  apiKey: "WEB_API_KEY_BURAYA",
+  apiKey: "AIzaSyCwpKqXlLDeJI8aj3tMzPmekZb2jeZRWHY",
   authDomain: "vyra-740b8.firebaseapp.com",
   projectId: "vyra-740b8",
   storageBucket: "vyra-740b8.firebasestorage.app",
   messagingSenderId: "1056148957833",
-  appId: "WEB_APP_ID_BURAYA"
+  appId: "1:1056148957833:web:0917bfc47eaf35c0f93458"
 };
 
 // Bu değer Flutter uygulamasında da bulunan Supabase publishable key'dir.
