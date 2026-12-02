@@ -1,0 +1,39 @@
+// Bu bloklar sadece admin panelinin kullandigi koleksiyonlar icin ORNEK izindir.
+// Ana firestore.rules dosyandaki match /databases/{database}/documents icine eklenir.
+// DİKKAT: Mevcut match /{document=**} allow read, write: if true; duruyorsa
+// bu kurallar guvenlik saglamaz. Firestore'da allow ifadeleri OR olarak birlesir.
+// Catch-all public izni kaldirilmali; fakat butun Vyra sorgulari icin eksiksiz
+// kurallar hazirlanip Emulator/Rules Simulator'da test edilmeden kaldirilmasi
+// mevcut sohbet/eşleşme akisini bozabilir.
+
+function signedIn() {
+  return request.auth != null;
+}
+function isAdmin() {
+  return signedIn() && request.auth.token.admin == true;
+}
+
+match /userReports/{reportId} {
+  allow read: if isAdmin();
+  allow update: if isAdmin();
+  allow create: if signedIn()
+    && request.resource.data.reporterId == request.auth.uid
+    && request.resource.data.reportedUserId is string
+    && request.resource.data.category is string
+    && request.resource.data.status == 'pending';
+}
+
+match /blocks/{blockId} {
+  allow read: if isAdmin();
+  allow create: if signedIn()
+    && request.resource.data.blockerId == request.auth.uid
+    && request.resource.data.blockedId is string
+    && request.resource.data.blockedId != request.auth.uid;
+  allow delete: if signedIn() && resource.data.blockerId == request.auth.uid;
+}
+
+match /adminAuditLogs/{logId} {
+  allow read: if isAdmin();
+  allow create: if isAdmin()
+    && request.resource.data.adminUid == request.auth.uid;
+}

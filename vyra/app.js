@@ -1,0 +1,428 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import {
+  getAuth, setPersistence, browserSessionPersistence,
+  signInWithEmailAndPassword, signOut, onAuthStateChanged,
+  getIdToken, getIdTokenResult
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import {
+  getFirestore, collection, doc, getDoc, getDocs, getCountFromServer,
+  query, where, orderBy, limit, startAt, endAt, updateDoc, addDoc,
+  serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+import { firebaseConfig, supabaseConfig } from './firebase-config.js';
+
+const root = document.getElementById('app');
+const toastRoot = document.getElementById('toast-root');
+const state = {
+  auth: null, db: null, user: null, uid: null, email: null,
+  page: 'overview', reportsStatus: 'pending', reports: [],
+  verifications: [], blocks: [], users: [], audit: [],
+  authChecked: false, activeUid: null, authCheckingUid: null, authError: ''
+};
+
+const navItems = [
+  ['overview', '⌂', 'Genel Bakış'],
+  ['verifications', '✧', 'Kimlik Doğrulama'],
+  ['reports', '⚑', 'Şikâyetler'],
+  ['blocks', '⊘', 'Engellemeler'],
+  ['users', '♙', 'Kullanıcılar'],
+  ['audit', '≋', 'İşlem Geçmişi'],
+];
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function safeImageUrl(value) {
+  try { const u = new URL(String(value || '')); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : ''; }
+  catch { return ''; }
+}
+function dateText(value) {
+  if (!value) return '—';
+  const date = value?.toDate ? value.toDate() : (value instanceof Date ? value : new Date(value));
+  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('tr-TR', {dateStyle:'medium',timeStyle:'short'}).format(date);
+}
+function millis(value) {
+  if (!value) return 0;
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  const d = value?.toDate ? value.toDate() : new Date(value);
+  return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+}
+function plainObject(value) {
+  if (!value || typeof value !== 'object') return {};
+  const out = {};
+  for (const [k,v] of Object.entries(value)) {
+    out[k] = v?.toDate ? v.toDate().toISOString() : v;
+  }
+  return out;
+}
+function toast(message, error = false) {
+  const item = document.createElement('div');
+  item.className = `toast${error ? ' error' : ''}`;
+  item.textContent = message;
+  toastRoot.appendChild(item);
+  window.setTimeout(() => item.remove(), 4200);
+}
+function firebaseError(error) {
+  const code = error?.code || '';
+  const messages = {
+    'auth/invalid-credential': 'E-posta veya şifre hatalı.',
+    'auth/user-not-found': 'Bu e-posta ile bir hesap bulunamadı.',
+    'auth/wrong-password': 'Şifre hatalı.',
+    'auth/user-disabled': 'Bu yönetici hesabı devre dışı bırakılmış.',
+    'auth/too-many-requests': 'Çok fazla deneme yapıldı. Biraz sonra tekrar dene.',
+    'auth/invalid-api-key': 'Firebase Web API anahtarı hatalı. firebase-config.js dosyasını kontrol et.',
+    'permission-denied': 'Firestore erişimi reddedildi. Admin kurallarını ve mevcut Rules ayarlarını kontrol et.',
+    'failed-precondition': 'Firestore sorgusu için eksik bir indeks gerekiyor veya işlem önkoşulu sağlanmadı.',
+    'unavailable': 'Firebase servisine şu anda ulaşılamıyor.'
+  };
+  return messages[code] || error?.message || 'Beklenmeyen bir hata oluştu.';
+}
+function loginHtml(errorMessage = '') {
+  root.innerHTML = `
+    <main class="login-shell">
+      <section class="login-card">
+        <div class="login-brand"><div class="brand-mark">V</div><div><div class="eyebrow">VYRA · OPERATIONS</div><div style="font:800 16px Manrope;margin-top:3px">Yönetim Merkezi</div></div></div>
+        <h1>Tekrar hoş geldin.</h1>
+        <p>Yalnızca Firebase üzerinde <b>admin: true</b> yetkisi bulunan hesaplar giriş yapabilir.</p>
+        <div id="login-error" class="error-box" style="${errorMessage ? 'display:block' : ''}">${esc(errorMessage)}</div>
+        <form id="login-form">
+          <div class="field"><label for="email">Yönetici e-postası</label><input id="email" name="email" type="email" autocomplete="username" required placeholder="admin@vyra.app" /></div>
+          <div class="field"><label for="password">Şifre</label><input id="password" name="password" type="password" autocomplete="current-password" required placeholder="••••••••••" /></div>
+          <button class="btn btn-primary btn-block" id="login-submit" type="submit">Güvenli giriş yap <span>→</span></button>
+        </form>
+        <p class="hint" style="margin:18px 0 0">Giriş Firebase Authentication ile doğrulanır. Yönetici parolası kaynak dosyalara yazılmaz.</p>
+      </section>
+    </main>`;
+  document.getElementById('login-form').addEventListener('submit', onLogin);
+}
+
+async function requireAdmin(user) {
+  const tokenResult = await getIdTokenResult(user, true);
+  if (tokenResult.claims?.admin !== true) {
+    await signOut(state.auth);
+    throw new Error('Bu hesapta admin: true yetkisi bulunamadı. Firebase custom claim değerini kontrol et.');
+  }
+  state.user = user;
+  state.uid = user.uid;
+  state.email = user.email || '';
+  state.activeUid = user.uid;
+  renderShell();
+  await loadPage(state.page);
+}
+
+async function onLogin(event) {
+  event.preventDefault();
+  const button = document.getElementById('login-submit');
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  button.disabled = true;
+  button.textContent = 'Kontrol ediliyor…';
+  try {
+    await signInWithEmailAndPassword(state.auth, email, password);
+    // onAuthStateChanged oturumu admin claim ile kontrol edip paneli açar.
+  } catch (error) {
+    await signOut(state.auth).catch(() => {});
+    loginHtml(firebaseError(error));
+  }
+}
+
+async function logout() {
+  await signOut(state.auth).catch(() => {});
+  state.user = null; state.uid = null; state.email = null; state.activeUid = null;
+  loginHtml();
+}
+
+function renderShell() {
+  root.innerHTML = `
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="side-brand"><div class="brand-mark">V</div><div><strong>VYRA</strong><small>ADMIN CONSOLE</small></div></div>
+        <div class="nav-label">Yönetim</div>
+        <nav class="nav-list" id="nav-list">${navItems.map(([id,icon,label]) => `<button class="nav-btn ${state.page===id?'active':''}" data-page="${id}"><span class="nav-icon">${icon}</span><span>${label}</span>${id==='reports'?'<span class="nav-count" id="nav-report-count" style="display:none"></span>':''}</button>`).join('')}</nav>
+        <div class="sidebar-bottom">
+          <div class="admin-chip"><div class="avatar-admin">A</div><div><strong>${esc(state.email || 'Yönetici')}</strong><small>Firebase admin</small></div></div>
+          <button class="btn btn-ghost btn-small" id="logout-btn" style="width:100%">Oturumu kapat ↗</button>
+        </div>
+      </aside>
+      <main class="main">
+        <header class="topbar"><div><div class="page-kicker">VYRA · MODERATION & TRUST</div><h1 class="page-title" id="page-title">Genel Bakış</h1></div><div class="top-actions"><span class="status-pill"><span class="dot"></span> Yönetici oturumu</span><button class="btn btn-ghost btn-small" id="refresh-btn">↻ Yenile</button></div></header>
+        <div id="page-content"><div class="empty">Veriler yükleniyor…</div></div>
+      </main>
+    </div>`;
+  document.getElementById('nav-list').addEventListener('click', event => {
+    const button = event.target.closest('[data-page]');
+    if (button) loadPage(button.dataset.page);
+  });
+  document.getElementById('logout-btn').addEventListener('click', logout);
+  document.getElementById('refresh-btn').addEventListener('click', () => loadPage(state.page));
+}
+
+function setActiveNav(page) {
+  document.querySelectorAll('.nav-btn').forEach(button => button.classList.toggle('active', button.dataset.page === page));
+  const titles = {overview:'Genel Bakış',verifications:'Kimlik Doğrulamaları',reports:'Şikâyet Yönetimi',blocks:'Engelleme Kayıtları',users:'Kullanıcı Yönetimi',audit:'Yönetici İşlem Geçmişi'};
+  const title = document.getElementById('page-title');
+  if (title) title.textContent = titles[page] || 'Yönetim';
+}
+
+async function loadPage(page) {
+  state.page = page;
+  setActiveNav(page);
+  const content = document.getElementById('page-content');
+  if (!content) return;
+  content.innerHTML = '<div class="empty">Veriler yükleniyor…</div>';
+  try {
+    if (page === 'overview') await renderOverview(content);
+    else if (page === 'verifications') await renderVerifications(content);
+    else if (page === 'reports') await renderReports(content);
+    else if (page === 'blocks') await renderBlocks(content);
+    else if (page === 'users') renderUsers(content);
+    else if (page === 'audit') await renderAudit(content);
+  } catch (error) {
+    content.innerHTML = `<section class="panel"><div class="empty"><div class="big">⚠</div>${esc(firebaseError(error))}<br><br><button class="btn btn-secondary btn-small" id="retry-page">Tekrar dene</button></div></section>`;
+    document.getElementById('retry-page')?.addEventListener('click', () => loadPage(page));
+  }
+}
+
+function statCard(label, value, icon, foot) {
+  return `<div class="stat-card"><div class="stat-top"><span>${label}</span><span class="stat-icon">${icon}</span></div><div class="stat-number">${value}</div><div class="stat-foot">${foot}</div></div>`;
+}
+
+async function countQuery(ref) {
+  const snap = await getCountFromServer(ref);
+  return snap.data().count;
+}
+
+async function renderOverview(content) {
+  const [pendingReports, activeBlocks, users, pendingVerifications] = await Promise.all([
+    countQuery(query(collection(state.db, 'userReports'), where('status', '==', 'pending'))),
+    countQuery(collection(state.db, 'blocks')),
+    countQuery(collection(state.db, 'users')),
+    countQuery(query(collection(state.db, 'verificationRequests'), where('status', '==', 'pending')))
+  ]);
+  const reportBadge = document.getElementById('nav-report-count');
+  if (reportBadge) {
+    reportBadge.style.display = pendingReports ? '' : 'none';
+    reportBadge.textContent = pendingReports > 99 ? '99+' : String(pendingReports);
+  }
+  content.innerHTML = `
+    <div class="grid-stats">
+      ${statCard('Bekleyen doğrulama',pendingVerifications,'✧','Manuel selfie incelemesi')}
+      ${statCard('Bekleyen şikâyet',pendingReports,'⚑','İnceleme bekleyen kayıt')}
+      ${statCard('Engelleme kaydı',activeBlocks,'⊘','Kullanıcılar arası engeller')}
+      ${statCard('Toplam kullanıcı',users,'♙','Vyra kullanıcı profilleri')}
+    </div>
+    <div class="content-grid">
+      <section class="panel"><div class="panel-head"><div><h2>Güven ve topluluk merkezi</h2><p>Başvuruları ve güvenlik bildirimlerini tek yerden yönet.</p></div><span class="tag">LIVE DATA</span></div>
+        <div class="list">
+          <div class="list-row"><div class="stat-icon">✧</div><div class="row-main"><strong>Kimlik doğrulama</strong><small>Selfie ve profil fotoğrafını manuel karşılaştır; onayla veya gerekçeyle reddet.</small></div><button class="btn btn-secondary btn-small" data-goto="verifications">Aç →</button></div>
+          <div class="list-row"><div class="stat-icon">⚑</div><div class="row-main"><strong>Şikâyetler</strong><small>Taciz, tehdit, sahte profil ve spam bildirimlerini incele.</small></div><button class="btn btn-secondary btn-small" data-goto="reports">Aç →</button></div>
+          <div class="list-row"><div class="stat-icon">⊘</div><div class="row-main"><strong>Engellemeler</strong><small>Kim kimi engellemiş, kaynak ve zaman bilgileriyle takip et.</small></div><button class="btn btn-secondary btn-small" data-goto="blocks">Aç →</button></div>
+        </div>
+      </section>
+      <section class="panel"><div class="panel-head"><div><h2>Güvenlik notları</h2><p>Yönetim paneli için önemli kurallar.</p></div></div>
+        <div class="notice"><strong>Selfie verisi özeldir.</strong><br>Doğrulama fotoğrafları özel Supabase bucket'tan süreli imzalı bağlantıyla açılır. Fotoğrafı indirme veya paylaşma.</div>
+        <div class="notice"><strong>Yönetici girişi.</strong><br>Panel Firebase Authentication ve admin: true custom claim kontrolü yapar.</div>
+        <div class="notice"><strong>Firestore Rules şu anda açık.</strong><br>Veritabanında allow read, write: if true varsa herkes veriye erişebilir. Panelin giriş ekranı bunu engellemez. Kuralları ayrıca güvenli hale getirmeliyiz.</div>
+        <div class="notice"><strong>Bu statik panelin sınırı.</strong><br>GitHub Pages sunucu çalıştırmaz. Firebase Authentication kullanıcılarını kapatma gibi Admin SDK işlemleri bu HTML panelde yapılmaz.</div>
+      </section>
+    </div>`;
+  content.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => loadPage(btn.dataset.goto)));
+}
+
+async function getVerificationAdmin(body) {
+  if (!state.user) throw new Error('Yönetici oturumu bulunamadı.');
+  const token = await getIdToken(state.user, true);
+  const response = await fetch(`${supabaseConfig.url}/functions/v1/verification-admin`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'apikey': supabaseConfig.publishableKey,
+      'Authorization': `Bearer ${token}`
+    },
+    body: JSON.stringify(body)
+  });
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = {error: raw.slice(0, 400)}; }
+  if (!response.ok || data?.error) {
+    throw new Error(data?.error || data?.message || `Doğrulama servisi HTTP ${response.status}`);
+  }
+  return data;
+}
+
+async function writeAudit(action, details = {}) {
+  try {
+    await addDoc(collection(state.db, 'adminAuditLogs'), {
+      adminUid: state.uid,
+      adminEmail: state.email || '',
+      action,
+      details,
+      createdAt: serverTimestamp()
+    });
+  } catch (error) {
+    console.error('Audit log yazılamadı:', error);
+    toast('İşlem tamamlandı ancak audit kaydı yazılamadı. Firestore Rules kontrol edilmeli.', true);
+  }
+}
+
+function photo(url, label) {
+  const src = safeImageUrl(url);
+  return `<div class="photo-box"><label>${esc(label)}</label>${src ? `<a href="${esc(src)}" target="_blank" rel="noopener noreferrer"><img src="${esc(src)}" loading="lazy" referrerpolicy="no-referrer" alt="${esc(label)}" /></a>` : '<div class="empty" style="height:200px;border:1px dashed var(--line);border-radius:12px;padding:70px 8px">Görsel yok</div>'}</div>`;
+}
+
+async function renderVerifications(content) {
+  const data = await getVerificationAdmin({action:'list_pending'});
+  state.verifications = Array.isArray(data.requests) ? data.requests : [];
+  content.innerHTML = `<div class="section-head"><div><h2>Kimlik doğrulama başvuruları</h2><p>Selfie'leri profil fotoğraflarıyla manuel olarak karşılaştır.</p></div><span class="tag">${state.verifications.length} bekleyen</span></div>
+    <div class="notice"><strong>Gizlilik:</strong> Selfie görselleri özel depodan imzalı URL ile gösterilir. Yalnızca doğrulama amacıyla görüntüle; indirme veya paylaşma.</div>
+    ${state.verifications.length ? `<div class="verification-grid">${state.verifications.map((request,index) => {
+      const p = request.profile || {}; const name = p.name || 'İsimsiz kullanıcı';
+      const photos = Array.isArray(p.photoUrls) ? p.photoUrls : (Array.isArray(p.photos) ? p.photos : []);
+      const profileImage = photos.find(x => safeImageUrl(x)) || p.photoUrl || '';
+      return `<article class="verify-card"><div class="verify-user"><div class="avatar">${safeImageUrl(profileImage)?`<img src="${esc(safeImageUrl(profileImage))}" alt=""/>`:esc(name.slice(0,1).toUpperCase())}</div><div><strong>${esc(name)}${p.age ? `, ${esc(p.age)}` : ''}</strong><small>${esc(p.city || 'Şehir yok')} · ${esc(request.uid || '')}</small></div><span class="status status-pending">Bekliyor</span></div><div class="photo-pair">${photo(profileImage,'Profil fotoğrafı')}${photo(request.selfieSignedUrl,'Doğrulama selfiesi')}</div><div class="uid">Başvuru: ${dateText(request.submittedAt || request.createdAt)}</div><div class="verify-actions"><button class="btn btn-danger btn-small" data-review="rejected" data-index="${index}">Reddet</button><button class="btn btn-primary btn-small" data-review="approved" data-index="${index}">Onayla ✓</button></div></article>`;
+    }).join('')}</div>` : '<section class="panel"><div class="empty"><div class="big">✧</div>Bekleyen doğrulama başvurusu yok.</div></section>'}`;
+  content.querySelectorAll('[data-review]').forEach(button => button.addEventListener('click', async () => {
+    const request = state.verifications[Number(button.dataset.index)];
+    const decision = button.dataset.review;
+    let reviewNote = '';
+    if (decision === 'rejected') {
+      reviewNote = prompt('Kullanıcıya gösterilecek ret açıklaması:', 'Selfie net değil veya profil fotoğrafınla eşleşme doğrulanamadı. Lütfen daha net bir selfie gönder.') ?? '';
+      if (!reviewNote.trim()) return;
+    } else if (!confirm(`${request.profile?.name || 'Bu kullanıcının'} profilini doğrulamak istediğine emin misin?`)) return;
+    button.disabled = true;
+    try {
+      await getVerificationAdmin({action:'review', uid:String(request.uid || ''), decision, reviewNote});
+      await writeAudit(`verification_${decision}`, {uid:request.uid, reviewNote});
+      toast(decision==='approved'?'Profil doğrulandı.':'Başvuru reddedildi.');
+      await renderVerifications(content);
+    } catch (error) { toast(error.message || firebaseError(error),true); button.disabled = false; }
+  }));
+}
+
+function statusPill(status) {
+  const labels = {pending:'Bekliyor',resolved:'Çözüldü',dismissed:'İşlem yok',approved:'Onaylandı',rejected:'Reddedildi'};
+  const cls = ['pending','resolved','dismissed','approved','rejected'].includes(status) ? status : 'unknown';
+  return `<span class="status status-${cls}">${esc(labels[status] || status || '—')}</span>`;
+}
+
+async function loadProfile(uid) {
+  if (!uid) return null;
+  const snap = await getDoc(doc(state.db, 'users', uid));
+  return snap.exists() ? {uid:snap.id, ...snap.data()} : null;
+}
+
+async function profilesFor(uids) {
+  const unique = [...new Set(uids.filter(Boolean))];
+  const pairs = await Promise.all(unique.map(async uid => [uid, await loadProfile(uid).catch(() => null)]));
+  return Object.fromEntries(pairs);
+}
+
+async function renderReports(content) {
+  const snap = await getDocs(query(collection(state.db, 'userReports'), limit(300)));
+  let rows = snap.docs.map(d => ({id:d.id,...d.data()}));
+  if (state.reportsStatus !== 'all') rows = rows.filter(r => (r.status || 'pending') === state.reportsStatus);
+  rows.sort((a,b) => millis(b.createdAt)-millis(a.createdAt));
+  const profileMap = await profilesFor(rows.flatMap(r => [r.reporterId,r.reportedUserId]));
+  state.reports = rows.map(r => ({...r, reporter:profileMap[r.reporterId] || null, reported:profileMap[r.reportedUserId] || null}));
+  const pendingCount = state.reports.filter(r=>r.status==='pending').length;
+  const contentRows = state.reports.length ? state.reports.map((r,i)=>`<tr><td><span class="primary-cell">${esc(r.reported?.name || r.reportedUserName || r.reportedUserId || 'Kullanıcı')}</span><span class="secondary-cell">${esc(r.reportedUserId || '')}</span></td><td><span class="primary-cell">${esc(r.reporter?.name || r.reporterId || '—')}</span><span class="secondary-cell">${esc(r.reporterId || '')}</span></td><td><span class="primary-cell">${esc(r.category || 'Belirtilmedi')}</span><span class="secondary-cell">${esc(r.details || 'Açıklama eklenmemiş')}</span></td><td>${dateText(r.createdAt)}</td><td>${statusPill(r.status)}</td><td><div class="report-actions"><button class="btn btn-secondary btn-small" data-report-detail="${i}">Detay</button>${r.status==='pending'?`<button class="btn btn-primary btn-small" data-report-action="resolved" data-index="${i}">Çözüldü</button><button class="btn btn-ghost btn-small" data-report-action="dismissed" data-index="${i}">Kapat</button>`:''}</div></td></tr>`).join('') : '<tr><td colspan="6"><div class="empty">Bu filtrede şikâyet yok.</div></td></tr>';
+  content.innerHTML = `<div class="section-head"><div><h2>Şikâyet kuyruğu</h2><p>Kullanıcı bildirimlerini incele ve kararını kaydet. ${pendingCount} bekleyen kayıt.</p></div><div class="toolbar"><select class="select-small" id="report-filter"><option value="pending" ${state.reportsStatus==='pending'?'selected':''}>Bekleyenler</option><option value="resolved" ${state.reportsStatus==='resolved'?'selected':''}>Çözülenler</option><option value="dismissed" ${state.reportsStatus==='dismissed'?'selected':''}>İşlem yapılmayanlar</option><option value="all" ${state.reportsStatus==='all'?'selected':''}>Tümü</option></select></div></div>
+    <section class="panel"><div class="table-wrap"><table class="table"><thead><tr><th>Şikâyet edilen</th><th>Bildiren</th><th>Neden / Açıklama</th><th>Tarih</th><th>Durum</th><th>İşlem</th></tr></thead><tbody>${contentRows}</tbody></table></div></section>`;
+  document.getElementById('report-filter').addEventListener('change', e => {state.reportsStatus=e.target.value;renderReports(content).catch(err=>toast(firebaseError(err),true));});
+  content.querySelectorAll('[data-report-detail]').forEach(btn=>btn.addEventListener('click',()=>{
+    const r=state.reports[Number(btn.dataset.reportDetail)];
+    alert(`Şikâyet edilen: ${r.reported?.name || r.reportedUserName || r.reportedUserId}\nUID: ${r.reportedUserId}\nBildiren: ${r.reporter?.name || r.reporterId}\nKategori: ${r.category}\nAçıklama: ${r.details || '—'}\nSohbet: ${r.chatRoomId || '—'}\nKaynak: ${r.source || '—'}\nDurum: ${r.status}\nYönetici notu: ${r.adminNote || '—'}`);
+  }));
+  content.querySelectorAll('[data-report-action]').forEach(btn=>btn.addEventListener('click',async()=>{
+    const r=state.reports[Number(btn.dataset.index)]; const status=btn.dataset.reportAction;
+    const note=prompt(status==='resolved'?'Yönetici inceleme notu (isteğe bağlı):':'Kapatma nedeni (isteğe bağlı):','');
+    if(note===null)return;
+    btn.disabled=true;
+    try{
+      await updateDoc(doc(state.db,'userReports',r.id),{
+        status, adminNote:note.trim(),
+        reviewedAt:serverTimestamp(), reviewedBy:state.uid
+      });
+      await writeAudit('report_status_changed',{reportId:r.id,status,adminNote:note.trim()});
+      toast('Şikâyet durumu güncellendi.');
+      await renderReports(content);
+    }catch(error){toast(firebaseError(error),true);btn.disabled=false;}
+  }));
+}
+
+async function renderBlocks(content) {
+  const snap = await getDocs(query(collection(state.db, 'blocks'), limit(500)));
+  const rows = snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>millis(b.createdAt)-millis(a.createdAt));
+  const profileMap = await profilesFor(rows.flatMap(r=>[r.blockerId,r.blockedId]));
+  state.blocks = rows.map(r=>({...r, blocker:profileMap[r.blockerId], blocked:profileMap[r.blockedId]}));
+  content.innerHTML=`<div class="section-head"><div><h2>Engelleme kayıtları</h2><p>Kullanıcıların birbirini engelleme geçmişini takip et. Bu ekran engeli otomatik kaldırmaz.</p></div><span class="tag">${state.blocks.length} kayıt gösteriliyor</span></div>
+    <section class="panel"><div class="table-wrap"><table class="table"><thead><tr><th>Engelleyen</th><th>Engellenen</th><th>Tarih</th><th>Kaynak</th><th>Belge kimliği</th></tr></thead><tbody>${state.blocks.length?state.blocks.map(b=>`<tr><td><span class="primary-cell">${esc(b.blocker?.name||b.blockerId||'—')}</span><span class="secondary-cell">${esc(b.blockerId||'')}</span></td><td><span class="primary-cell">${esc(b.blocked?.name||b.blockedId||'—')}</span><span class="secondary-cell">${esc(b.blockedId||'')}</span></td><td>${dateText(b.createdAt)}</td><td><span class="tag">${esc(b.source||'—')}</span></td><td><span class="secondary-cell">${esc(b.id)}</span></td></tr>`).join(''):'<tr><td colspan="5"><div class="empty">Henüz engelleme kaydı bulunamadı.</div></td></tr>'}</tbody></table></div></section>`;
+}
+
+function renderUsers(content) {
+  content.innerHTML=`<div class="section-head"><div><h2>Kullanıcı yönetimi</h2><p>UID veya görünen ada göre Firestore profilini bul.</p></div></div>
+    <section class="panel"><form id="user-search-form" class="toolbar"><input id="user-search" class="search-input" placeholder="UID veya isim ara…" autocomplete="off"/><button class="btn btn-primary" type="submit">Ara</button></form><div class="notice"><strong>Statik panel sınırı:</strong> GitHub Pages üzerinde Firebase Admin SDK çalışmadığından Firebase Authentication hesabını kapatma/açma işlemi burada yok. Bu ekran profil bilgilerini görüntüler.</div><div id="user-results" class="empty">Arama yapmak için bir UID veya isim gir.</div></section>`;
+  document.getElementById('user-search-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    const term=document.getElementById('user-search').value.trim(); if(!term)return;
+    const box=document.getElementById('user-results'); box.innerHTML='<div class="empty">Aranıyor…</div>';
+    try{
+      let rows=[];
+      const exact=await getDoc(doc(state.db,'users',term));
+      if(exact.exists()) rows=[{uid:exact.id,...exact.data()}];
+      else {
+        const result=await getDocs(query(collection(state.db,'users'),orderBy('name'),startAt(term),endAt(`${term}\uf8ff`),limit(30)));
+        rows=result.docs.map(d=>({uid:d.id,...d.data()}));
+      }
+      state.users=rows;
+      box.innerHTML=rows.length?rows.map(u=>`<div class="user-result"><div class="avatar">${safeImageUrl(u.photoUrl)?`<img src="${esc(safeImageUrl(u.photoUrl))}" alt=""/>`:esc((u.name||'?').slice(0,1).toUpperCase())}</div><div class="user-result-main"><strong>${esc(u.name||'İsimsiz')}${u.age?`, ${esc(u.age)}`:''} ${u.isVerified===true||u.verified===true?'✓':''} ${u.isVip===true?'💎':''}</strong><small>${esc(u.city||'Şehir belirtilmemiş')} · ${esc(u.uid)}</small><small>${u.accountDisabled?'Uygulama hesabı işaretli: kapalı':'Profil kaydı mevcut'} · ${u.isVip?'VIP':'Standart'} · ${u.isVerified||u.verified?'Doğrulanmış':'Doğrulanmamış'}</small></div></div>`).join(''):'<div class="empty">Kullanıcı bulunamadı.</div>';
+    }catch(error){box.innerHTML=`<div class="empty">${esc(firebaseError(error))}</div>`;}
+  });
+}
+
+async function renderAudit(content) {
+  const snap=await getDocs(query(collection(state.db,'adminAuditLogs'),orderBy('createdAt','desc'),limit(100)));
+  const logs=snap.docs.map(d=>({id:d.id,...d.data()}));
+  content.innerHTML=`<div class="section-head"><div><h2>Yönetici işlem geçmişi</h2><p>Panel üzerinden gerçekleştirilen onay, ret ve şikâyet işlemleri.</p></div><span class="tag">Son ${logs.length} işlem</span></div><section class="panel"><div class="table-wrap"><table class="table"><thead><tr><th>İşlem</th><th>Yönetici</th><th>Detay</th><th>Tarih</th></tr></thead><tbody>${logs.length?logs.map(log=>`<tr><td class="primary-cell">${esc(log.action)}</td><td>${esc(log.adminEmail||log.adminUid)}</td><td><span class="secondary-cell">${esc(JSON.stringify(plainObject(log.details||{})))}</span></td><td>${dateText(log.createdAt)}</td></tr>`).join(''):'<tr><td colspan="4"><div class="empty">Henüz yönetici işlemi kaydedilmedi.</div></td></tr>'}</tbody></table></div></section>`;
+}
+
+async function boot() {
+  const missing = !firebaseConfig?.apiKey || firebaseConfig.apiKey.includes('BURAYA') || !firebaseConfig?.appId || firebaseConfig.appId.includes('BURAYA');
+  if (missing) {
+    loginHtml('Kurulum eksik: firebase-config.example.js dosyasını firebase-config.js olarak kopyala ve Firebase Web uygulama ayarlarını gir.');
+    return;
+  }
+  try {
+    const app = initializeApp(firebaseConfig);
+    state.auth = getAuth(app);
+    state.db = getFirestore(app);
+    await setPersistence(state.auth, browserSessionPersistence);
+    onAuthStateChanged(state.auth, async user => {
+      if (!user) {
+        state.user=null;state.uid=null;state.email=null;state.activeUid=null;state.authCheckingUid=null;
+        const message = state.authError;
+        state.authError = '';
+        if (root.querySelector('.layout') || !document.getElementById('login-form')) loginHtml(message);
+        else if (message) loginHtml(message);
+        return;
+      }
+      if (state.activeUid === user.uid && root.querySelector('.layout')) return;
+      if (state.authCheckingUid === user.uid) return;
+      state.authCheckingUid = user.uid;
+      try {
+        await requireAdmin(user);
+      } catch (error) {
+        state.authError = firebaseError(error);
+        await signOut(state.auth).catch(() => {});
+        loginHtml(state.authError);
+      } finally {
+        state.authCheckingUid = null;
+      }
+    });
+    if (!state.auth.currentUser) loginHtml();
+  } catch (error) {
+    loginHtml(`Firebase başlatılamadı: ${firebaseError(error)}`);
+  }
+}
+
+boot();

@@ -1,0 +1,19 @@
+VYRA ADMIN – GÜVENLİK NOTU
+
+Mevcut Firestore kuralın:
+match /{document=**} { allow read, write: if true; }
+
+Bu, Firestore verilerinin tamamını public yapar. Statik HTML'deki admin: true kontrolü Firestore yetkilendirmesi değildir. HTML/JS içindeki Firebase web config ve Supabase publishable key publictir ve gizli kabul edilmemelidir.
+
+GitHub Pages'e yüklemeden önce veya testte kullanırken şu farkı bil:
+- Panel arayüzü admin: true olmayanı girişte engeller.
+- Firestore kuralları halen allow true ise, teknik olarak herhangi biri Firebase'i doğrudan çağırabilir.
+
+Bu not kasıtlı olarak tam bir firestore.rules dosyası DEĞİLDİR. Önceki katı kural denemesi Vyra sohbet ve eşleşme sorgularını engelledi. Bütün app'in queries, create/update/delete ihtiyaçları tek tek test edilmeden catch-all kuralı kaldırıp eksik bir rule set'i yayınlamak uygulamayı bozabilir.
+
+Üretim için yapılacak ayrı iş:
+1) admin() helper: request.auth != null && request.auth.token.admin == true
+2) userReports, blocks, adminAuditLogs yönetici okuma/yazma izinleri.
+3) Uygulamanın users, likes, matches, chats, messages, notifications, fcmTokens ve doğrulama koleksiyonları için kullanıcı bazlı erişim kuralları.
+4) Gizli profil alanlarını public profile alanlarından ayırmak.
+5) Firebase Rules Emulator veya Rules Simulator ile 3 test hesabında okuma/yazma senaryolarını test etmek.
