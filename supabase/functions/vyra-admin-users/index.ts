@@ -13,7 +13,7 @@ const FIREBASE_CERTS_URL =
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
 const FIRESTORE_BASE =
-  \`https://firestore.googleapis.com/v1/projects/\${PROJECT_ID}/databases/(default)/documents\`;
+  `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
 
 const ALLOWED_ORIGINS = new Set([
   "https://www.gorkemcem.com",
@@ -86,7 +86,7 @@ async function verifyAdminToken(idToken) {
   const publicKey = await importX509(certificate, "RS256");
   const verified = await jwtVerify(idToken, publicKey, {
     algorithms: ["RS256"],
-    issuer: \`https://securetoken.google.com/\${PROJECT_ID}\`,
+    issuer: `https://securetoken.google.com/${PROJECT_ID}`,
     audience: PROJECT_ID,
   });
 
@@ -171,8 +171,8 @@ async function getGoogleAccessToken() {
 
 async function getUserDocument(accessToken, uid) {
   const response = await fetch(
-    \`\${FIRESTORE_BASE}/users/\${encodeURIComponent(uid)}\`,
-    {headers: {Authorization: \`Bearer \${accessToken}\`}},
+    `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`,
+    {headers: {Authorization: `Bearer ${accessToken}`}},
   );
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -185,7 +185,7 @@ async function getUserDocument(accessToken, uid) {
 
 async function patchUserDocument(accessToken, uid, fields, maskFields) {
   const url = new URL(
-    \`\${FIRESTORE_BASE}/users/\${encodeURIComponent(uid)}\`,
+    `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`,
   );
   for (const field of maskFields) {
     url.searchParams.append("updateMask.fieldPaths", field);
@@ -195,7 +195,7 @@ async function patchUserDocument(accessToken, uid, fields, maskFields) {
   const response = await fetch(url, {
     method: "PATCH",
     headers: {
-      Authorization: \`Bearer \${accessToken}\`,
+      Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({fields}),
@@ -228,10 +228,10 @@ async function writeAudit(accessToken, admin, action, details) {
     createdAt: {timestampValue: new Date().toISOString()},
   };
 
-  const response = await fetch(\`\${FIRESTORE_BASE}/adminAuditLogs\`, {
+  const response = await fetch(`${FIRESTORE_BASE}/adminAuditLogs`, {
     method: "POST",
     headers: {
-      Authorization: \`Bearer \${accessToken}\`,
+      Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({fields}),
@@ -258,7 +258,7 @@ Deno.serve(async (request) => {
 
   try {
     const authorization = request.headers.get("authorization") || "";
-    const match = authorization.match(/^Bearer\\s+(.+)$/i);
+    const match = authorization.match(/^Bearer\s+(.+)$/i);
     if (!match) {
       return jsonResponse({error: "Firebase oturumu gerekli."}, 401, origin);
     }
