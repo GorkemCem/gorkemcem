@@ -125,5 +125,7 @@ Fonksiyon, CORS için `https://www.gorkemcem.com` origin'ine izin verir. Yerel t
 - Kullanıcı kartındaki Moderasyon araçları, uygulama içi `admin_warning` bildirimi gönderebilir; bu işlem cihazlara FCM push göndermez.
 - 24 saat, 7 gün veya 30 gün süreli kısıtlamalar `adminBlockedUntil` alanına zaman damgası yazar. Kalıcı engelde bu alan boş kalır. Flutter AuthGate bitiş saatini kontrol eder ve süre dolduğunda oturumu yenileterek erişimi geri verir.
 - Her uyarı, süreli kısıtlama, kalıcı engel ve engel kaldırma işlemi `adminAuditLogs` koleksiyonuna kaydedilir.
+- Süreli kısıtlama seçenekleri 24 saat, 7 gün ve 30 gündür; ayrıca kalıcı engel seçeneği vardır. Kısıtlama nedeni zorunludur ve kullanıcının AuthGate ekranında gösterilir.
+- Uyarılar `users/{uid}/notifications` alt koleksiyonuna `admin_warning` türüyle yazılır ve uygulama içi Bildirimler ekranında görünür. Bu sürüm uyarı için FCM push göndermez.
 - Bu, `blocks` koleksiyonundaki kullanıcı-kullanıcı engelinden farklıdır. Uygulama genelinde yönetici erişim engelidir.
 - Kritik güvenlik: Firestore'da `allow read, write: if true;` catch-all kuralı duruyorsa kullanıcı kendi belgesindeki `adminBlocked` alanını doğrudan değiştirebilir. Bu nedenle engeli üretimde güvenilir biçimde uygulamadan önce Firestore Rules güvenli şekilde düzenlenmeli ve tüm uygulama akışları Rules Emulator/Simulator'da test edilmelidir. Mevcut açık kural kaldırılmadan bu engel güvenlik kontrolü sayılmaz.
