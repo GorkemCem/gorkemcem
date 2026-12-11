@@ -255,13 +255,13 @@ async function getVipAdmin(body) {
   if (!state.user) throw new Error('Yönetici oturumu bulunamadı.');
   const token = await getIdToken(state.user, true);
   const response = await fetch(
-    \`${supabaseConfig.url}/functions/v1/vyra-admin-users\`,
+    `${supabaseConfig.url}/functions/v1/vyra-admin-users`,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'apikey': supabaseConfig.publishableKey,
-        'Authorization': \`Bearer \${token}\`
+        'Authorization': `Bearer ${token}`
       },
       body: JSON.stringify(body)
     }
@@ -275,7 +275,7 @@ async function getVipAdmin(body) {
   }
   if (!response.ok || data?.error) {
     throw new Error(
-      data?.error || data?.message || \`VIP servisi HTTP \${response.status}\`
+      data?.error || data?.message || `VIP servisi HTTP ${response.status}`
     );
   }
   return data;
@@ -392,7 +392,7 @@ async function renderBlocks(content) {
 }
 
 function renderUsers(content) {
-  content.innerHTML = \`
+  content.innerHTML = `
     <div class="section-head">
       <div>
         <h2>Kullanıcı yönetimi</h2>
@@ -420,7 +420,7 @@ function renderUsers(content) {
       <div id="user-results" class="empty">
         Arama yapmak için UID, ad veya soyad gir.
       </div>
-    </section>\`;
+    </section>`;
 
   const form = document.getElementById('user-search-form');
   const input = document.getElementById('user-search');
@@ -479,7 +479,7 @@ function renderUsers(content) {
             collection(state.db, 'users'),
             orderBy(field),
             startAt(variant),
-            endAt(\`\${variant}\\uf8ff\`),
+            endAt(`${variant}\uf8ff`),
             limit(30)
           ))
         );
@@ -523,47 +523,47 @@ function renderUsers(content) {
       const vipExpired = user.isVip === true && !vipActive;
       const vipText = vipActive
         ? (user.vipUntil
-            ? \`VIP aktif · Bitiş: \${esc(dateText(user.vipUntil))}\`
+            ? `VIP aktif · Bitiş: ${esc(dateText(user.vipUntil))}`
             : 'VIP aktif · Süresiz')
         : (vipExpired ? 'VIP süresi dolmuş' : 'VIP değil');
       const vipClass = vipActive ? 'active' : (vipExpired ? 'expired' : 'inactive');
       const initial = name.slice(0, 1).toLocaleUpperCase('tr-TR');
 
-      return \`
+      return `
         <article class="user-result">
           <div class="avatar">
-            \${safeImageUrl(user.photoUrl)
-              ? \`<img src="\${esc(safeImageUrl(user.photoUrl))}" alt="" />\`
+            ${safeImageUrl(user.photoUrl)
+              ? `<img src="${esc(safeImageUrl(user.photoUrl))}" alt="" />`
               : esc(initial)}
           </div>
           <div class="user-result-main">
             <strong>
-              \${esc(name)}\${user.age ? \`, \${esc(user.age)}\` : ''}
-              \${user.isVerified === true || user.verified === true ? '✓' : ''}
-              \${vipActive ? '💎' : ''}
+              ${esc(name)}${user.age ? `, ${esc(user.age)}` : ''}
+              ${user.isVerified === true || user.verified === true ? '✓' : ''}
+              ${vipActive ? '💎' : ''}
             </strong>
-            <small>\${esc(user.city || 'Şehir belirtilmemiş')}</small>
-            <small class="uid">\${esc(user.uid)}</small>
+            <small>${esc(user.city || 'Şehir belirtilmemiş')}</small>
+            <small class="uid">${esc(user.uid)}</small>
             <small>
-              \${user.accountDisabled ? 'Uygulama hesabı işaretli: kapalı' : 'Profil kaydı mevcut'}
-              · \${user.isVerified || user.verified ? 'Doğrulanmış' : 'Doğrulanmamış'}
+              ${user.accountDisabled ? 'Uygulama hesabı işaretli: kapalı' : 'Profil kaydı mevcut'}
+              · ${user.isVerified || user.verified ? 'Doğrulanmış' : 'Doğrulanmamış'}
             </small>
-            <span class="user-vip-state \${vipClass}">\${esc(vipText)}</span>
+            <span class="user-vip-state ${vipClass}">${esc(vipText)}</span>
           </div>
           <div class="user-vip-controls">
-            <select class="select-small vip-plan-select" data-vip-plan="\${esc(user.uid)}">
+            <select class="select-small vip-plan-select" data-vip-plan="${esc(user.uid)}">
               <option value="daily">Günlük · 1 gün</option>
               <option value="monthly" selected>Aylık · 30 gün</option>
               <option value="yearly">Yıllık · 365 gün</option>
             </select>
-            <button class="btn btn-primary btn-small" data-vip-grant="\${esc(user.uid)}">
+            <button class="btn btn-primary btn-small" data-vip-grant="${esc(user.uid)}">
               VIP ver
             </button>
-            \${user.isVip === true
-              ? \`<button class="btn btn-danger btn-small" data-vip-revoke="\${esc(user.uid)}">VIP kaldır</button>\`
+            ${user.isVip === true
+              ? `<button class="btn btn-danger btn-small" data-vip-revoke="${esc(user.uid)}">VIP kaldır</button>`
               : ''}
           </div>
-        </article>\`;
+        </article>`;
     }).join('');
 
     box.querySelectorAll('[data-vip-grant]').forEach(button => {
@@ -579,7 +579,7 @@ function renderUsers(content) {
         };
         const target = rows.find(item => item.uid === uid);
         if (!confirm(
-          \`\${displayName(target || {})} kullanıcısına \${planLabels[plan]} VIP verilsin mi? Mevcut aktif VIP süresi varsa üzerine eklenecek.\`
+          `${displayName(target || {})} kullanıcısına ${planLabels[plan]} VIP verilsin mi? Mevcut aktif VIP süresi varsa üzerine eklenecek.`
         )) return;
 
         button.disabled = true;
@@ -591,7 +591,7 @@ function renderUsers(content) {
             plan
           });
           toast(
-            \`VIP verildi. Yeni bitiş: \${dateText(result.vipUntil)}\`
+            `VIP verildi. Yeni bitiş: ${dateText(result.vipUntil)}`
           );
           await performSearch(currentTerm);
         } catch (error) {
@@ -607,7 +607,7 @@ function renderUsers(content) {
         const uid = button.dataset.vipRevoke;
         const target = rows.find(item => item.uid === uid);
         if (!confirm(
-          \`\${displayName(target || {})} kullanıcısının VIP üyeliği hemen kaldırılsın mı?\`
+          `${displayName(target || {})} kullanıcısının VIP üyeliği hemen kaldırılsın mı?`
         )) return;
 
         button.disabled = true;
@@ -636,7 +636,7 @@ function renderUsers(content) {
       const rows = await findUsers(currentTerm);
       renderUserCards(rows);
     } catch (error) {
-      box.innerHTML = \`<div class="empty">\${esc(firebaseError(error))}</div>\`;
+      box.innerHTML = `<div class="empty">${esc(firebaseError(error))}</div>`;
     }
   }
 
