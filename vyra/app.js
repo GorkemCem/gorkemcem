@@ -250,6 +250,38 @@ async function getVerificationAdmin(body) {
   return data;
 }
 
+
+async function getVipAdmin(body) {
+  if (!state.user) throw new Error('Yönetici oturumu bulunamadı.');
+  const token = await getIdToken(state.user, true);
+  const response = await fetch(
+    \`${supabaseConfig.url}/functions/v1/vyra-admin-users\`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': supabaseConfig.publishableKey,
+        'Authorization': \`Bearer \${token}\`
+      },
+      body: JSON.stringify(body)
+    }
+  );
+  const raw = await response.text();
+  let data = {};
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    data = {error: raw.slice(0, 400)};
+  }
+  if (!response.ok || data?.error) {
+    throw new Error(
+      data?.error || data?.message || \`VIP servisi HTTP \${response.status}\`
+    );
+  }
+  return data;
+}
+
+
 async function writeAudit(action, details = {}) {
   try {
     await addDoc(collection(state.db, 'adminAuditLogs'), {
@@ -360,23 +392,257 @@ async function renderBlocks(content) {
 }
 
 function renderUsers(content) {
-  content.innerHTML=`<div class="section-head"><div><h2>Kullanıcı yönetimi</h2><p>UID veya görünen ada göre Firestore profilini bul.</p></div></div>
-    <section class="panel"><form id="user-search-form" class="toolbar"><input id="user-search" class="search-input" placeholder="UID veya isim ara…" autocomplete="off"/><button class="btn btn-primary" type="submit">Ara</button></form><div class="notice"><strong>Statik panel sınırı:</strong> GitHub Pages üzerinde Firebase Admin SDK çalışmadığından Firebase Authentication hesabını kapatma/açma işlemi burada yok. Bu ekran profil bilgilerini görüntüler.</div><div id="user-results" class="empty">Arama yapmak için bir UID veya isim gir.</div></section>`;
-  document.getElementById('user-search-form').addEventListener('submit',async e=>{
-    e.preventDefault();
-    const term=document.getElementById('user-search').value.trim(); if(!term)return;
-    const box=document.getElementById('user-results'); box.innerHTML='<div class="empty">Aranıyor…</div>';
-    try{
-      let rows=[];
-      const exact=await getDoc(doc(state.db,'users',term));
-      if(exact.exists()) rows=[{uid:exact.id,...exact.data()}];
-      else {
-        const result=await getDocs(query(collection(state.db,'users'),orderBy('name'),startAt(term),endAt(`${term}\uf8ff`),limit(30)));
-        rows=result.docs.map(d=>({uid:d.id,...d.data()}));
+  content.innerHTML = \`
+    <div class="section-head">
+      <div>
+        <h2>Kullanıcı yönetimi</h2>
+        <p>UID, ad veya soyad ile kullanıcı bul; VIP süresini buradan yönet.</p>
+      </div>
+    </div>
+    <section class="panel">
+      <form id="user-search-form" class="toolbar">
+        <input
+          id="user-search"
+          class="search-input"
+          placeholder="UID, ad veya soyad ara…"
+          autocomplete="off"
+        />
+        <button class="btn btn-primary" type="submit">Ara</button>
+      </form>
+      <div class="hint">
+        Ad, soyad veya ikisini birlikte yazabilirsin. UID tam eşleşmeyle aranır.
+      </div>
+      <div class="notice">
+        <strong>VIP yönetimi:</strong>
+        Günlük 1 gün, aylık 30 gün, yıllık 365 gün ekler.
+        Kullanıcının mevcut aktif VIP süresi varsa yeni süre bitiş tarihine eklenir.
+      </div>
+      <div id="user-results" class="empty">
+        Arama yapmak için UID, ad veya soyad gir.
+      </div>
+    </section>\`;
+
+  const form = document.getElementById('user-search-form');
+  const input = document.getElementById('user-search');
+  const box = document.getElementById('user-results');
+  let currentTerm = '';
+
+  function displayName(user) {
+    const combined = [user.firstName, user.lastName]
+      .filter(value => typeof value === 'string' && value.trim())
+      .join(' ')
+      .trim();
+    return combined || user.name || 'İsimsiz kullanıcı';
+  }
+
+  function vipIsActive(user) {
+    if (user.isVip !== true) return false;
+    if (!user.vipUntil) return true;
+    return millis(user.vipUntil) > Date.now();
+  }
+
+  function searchVariants(value) {
+    const trimmed = value.trim();
+    const lower = trimmed.toLocaleLowerCase('tr-TR');
+    const title = lower
+      ? lower.charAt(0).toLocaleUpperCase('tr-TR') + lower.slice(1)
+      : '';
+    return [...new Set([trimmed, lower, title].filter(Boolean))];
+  }
+
+  async function findUsers(term) {
+    const exact = await getDoc(doc(state.db, 'users', term));
+    if (exact.exists()) {
+      return [{uid: exact.id, ...exact.data()}];
+    }
+
+    const words = term.split(/\s+/).filter(Boolean);
+    const specs = words.length > 1
+      ? [
+          ['name', term],
+          ['firstName', words[0]],
+          ['lastName', words[words.length - 1]],
+          ['lastName', words[0]],
+          ['firstName', words[words.length - 1]]
+        ]
+      : [
+          ['name', term],
+          ['firstName', term],
+          ['lastName', term]
+        ];
+
+    const jobs = [];
+    for (const [field, prefix] of specs) {
+      for (const variant of searchVariants(prefix)) {
+        jobs.push(
+          getDocs(query(
+            collection(state.db, 'users'),
+            orderBy(field),
+            startAt(variant),
+            endAt(\`\${variant}\\uf8ff\`),
+            limit(30)
+          ))
+        );
       }
-      state.users=rows;
-      box.innerHTML=rows.length?rows.map(u=>`<div class="user-result"><div class="avatar">${safeImageUrl(u.photoUrl)?`<img src="${esc(safeImageUrl(u.photoUrl))}" alt=""/>`:esc((u.name||'?').slice(0,1).toUpperCase())}</div><div class="user-result-main"><strong>${esc(u.name||'İsimsiz')}${u.age?`, ${esc(u.age)}`:''} ${u.isVerified===true||u.verified===true?'✓':''} ${u.isVip===true?'💎':''}</strong><small>${esc(u.city||'Şehir belirtilmemiş')} · ${esc(u.uid)}</small><small>${u.accountDisabled?'Uygulama hesabı işaretli: kapalı':'Profil kaydı mevcut'} · ${u.isVip?'VIP':'Standart'} · ${u.isVerified||u.verified?'Doğrulanmış':'Doğrulanmamış'}</small></div></div>`).join(''):'<div class="empty">Kullanıcı bulunamadı.</div>';
-    }catch(error){box.innerHTML=`<div class="empty">${esc(firebaseError(error))}</div>`;}
+    }
+
+    const snapshots = await Promise.all(jobs);
+    const unique = new Map();
+    for (const snapshot of snapshots) {
+      for (const item of snapshot.docs) {
+        if (!unique.has(item.id)) {
+          unique.set(item.id, {uid: item.id, ...item.data()});
+        }
+      }
+    }
+
+    const tokens = words.map(word => word.toLocaleLowerCase('tr-TR'));
+    return [...unique.values()]
+      .filter(user => {
+        const searchable = [
+          user.name,
+          user.firstName,
+          user.lastName
+        ].filter(Boolean).join(' ').toLocaleLowerCase('tr-TR');
+        return tokens.every(token => searchable.includes(token));
+      })
+      .sort((a, b) => displayName(a).localeCompare(displayName(b), 'tr'))
+      .slice(0, 30);
+  }
+
+  function renderUserCards(rows) {
+    state.users = rows;
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty">Kullanıcı bulunamadı.</div>';
+      return;
+    }
+
+    box.innerHTML = rows.map(user => {
+      const name = displayName(user);
+      const vipActive = vipIsActive(user);
+      const vipExpired = user.isVip === true && !vipActive;
+      const vipText = vipActive
+        ? (user.vipUntil
+            ? \`VIP aktif · Bitiş: \${esc(dateText(user.vipUntil))}\`
+            : 'VIP aktif · Süresiz')
+        : (vipExpired ? 'VIP süresi dolmuş' : 'VIP değil');
+      const vipClass = vipActive ? 'active' : (vipExpired ? 'expired' : 'inactive');
+      const initial = name.slice(0, 1).toLocaleUpperCase('tr-TR');
+
+      return \`
+        <article class="user-result">
+          <div class="avatar">
+            \${safeImageUrl(user.photoUrl)
+              ? \`<img src="\${esc(safeImageUrl(user.photoUrl))}" alt="" />\`
+              : esc(initial)}
+          </div>
+          <div class="user-result-main">
+            <strong>
+              \${esc(name)}\${user.age ? \`, \${esc(user.age)}\` : ''}
+              \${user.isVerified === true || user.verified === true ? '✓' : ''}
+              \${vipActive ? '💎' : ''}
+            </strong>
+            <small>\${esc(user.city || 'Şehir belirtilmemiş')}</small>
+            <small class="uid">\${esc(user.uid)}</small>
+            <small>
+              \${user.accountDisabled ? 'Uygulama hesabı işaretli: kapalı' : 'Profil kaydı mevcut'}
+              · \${user.isVerified || user.verified ? 'Doğrulanmış' : 'Doğrulanmamış'}
+            </small>
+            <span class="user-vip-state \${vipClass}">\${esc(vipText)}</span>
+          </div>
+          <div class="user-vip-controls">
+            <select class="select-small vip-plan-select" data-vip-plan="\${esc(user.uid)}">
+              <option value="daily">Günlük · 1 gün</option>
+              <option value="monthly" selected>Aylık · 30 gün</option>
+              <option value="yearly">Yıllık · 365 gün</option>
+            </select>
+            <button class="btn btn-primary btn-small" data-vip-grant="\${esc(user.uid)}">
+              VIP ver
+            </button>
+            \${user.isVip === true
+              ? \`<button class="btn btn-danger btn-small" data-vip-revoke="\${esc(user.uid)}">VIP kaldır</button>\`
+              : ''}
+          </div>
+        </article>\`;
+    }).join('');
+
+    box.querySelectorAll('[data-vip-grant]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const uid = button.dataset.vipGrant;
+        const select = [...box.querySelectorAll('[data-vip-plan]')]
+          .find(item => item.dataset.vipPlan === uid);
+        const plan = select?.value || 'monthly';
+        const planLabels = {
+          daily: 'Günlük · 1 gün',
+          monthly: 'Aylık · 30 gün',
+          yearly: 'Yıllık · 365 gün'
+        };
+        const target = rows.find(item => item.uid === uid);
+        if (!confirm(
+          \`\${displayName(target || {})} kullanıcısına \${planLabels[plan]} VIP verilsin mi? Mevcut aktif VIP süresi varsa üzerine eklenecek.\`
+        )) return;
+
+        button.disabled = true;
+        button.textContent = 'Kaydediliyor…';
+        try {
+          const result = await getVipAdmin({
+            action: 'grantVip',
+            uid,
+            plan
+          });
+          toast(
+            \`VIP verildi. Yeni bitiş: \${dateText(result.vipUntil)}\`
+          );
+          await performSearch(currentTerm);
+        } catch (error) {
+          toast(error.message || firebaseError(error), true);
+          button.disabled = false;
+          button.textContent = 'VIP ver';
+        }
+      });
+    });
+
+    box.querySelectorAll('[data-vip-revoke]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const uid = button.dataset.vipRevoke;
+        const target = rows.find(item => item.uid === uid);
+        if (!confirm(
+          \`\${displayName(target || {})} kullanıcısının VIP üyeliği hemen kaldırılsın mı?\`
+        )) return;
+
+        button.disabled = true;
+        button.textContent = 'Kaldırılıyor…';
+        try {
+          await getVipAdmin({action: 'revokeVip', uid});
+          toast('Kullanıcının VIP üyeliği kaldırıldı.');
+          await performSearch(currentTerm);
+        } catch (error) {
+          toast(error.message || firebaseError(error), true);
+          button.disabled = false;
+          button.textContent = 'VIP kaldır';
+        }
+      });
+    });
+  }
+
+  async function performSearch(term) {
+    currentTerm = term.trim();
+    if (!currentTerm) {
+      box.innerHTML = '<div class="empty">Arama yapmak için UID, ad veya soyad gir.</div>';
+      return;
+    }
+    box.innerHTML = '<div class="empty">Aranıyor…</div>';
+    try {
+      const rows = await findUsers(currentTerm);
+      renderUserCards(rows);
+    } catch (error) {
+      box.innerHTML = \`<div class="empty">\${esc(firebaseError(error))}</div>\`;
+    }
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    performSearch(input.value);
   });
 }
 
