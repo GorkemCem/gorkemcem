@@ -84,3 +84,32 @@ GitHub Pages sunucu tarafı kod çalıştırmaz. Bu yüzden bu sürüm Firebase 
 ## Güncelleme
 
 HTML, CSS veya JS değiştiğinde dosyaları GitHub repository'ye yeniden yükle / commit et. GitHub Pages yeni statik sürümü otomatik yayımlar.
+
+## VIP yönetimi: kullanıcı arama ve süreli VIP verme
+
+Kullanıcılar sayfasındaki arama UID, `name`, `firstName` ve `lastName` alanlarını kullanır. Birden fazla kelime yazıldığında ad ve soyad birlikte eşleştirilir. Kullanıcı kartından şu sürelerden biri seçilebilir:
+
+- Günlük: 1 gün
+- Aylık: 30 gün
+- Yıllık: 365 gün
+
+Mevcut VIP süresi henüz dolmadıysa yeni süre mevcut bitiş tarihine eklenir. VIP kaldırma işlemi `isVip: false` yazar ve `vipUntil` alanını temizler.
+
+VIP yazma işlemi tarayıcıdan doğrudan Firestore'a yapılmaz. Firebase ID token içindeki `admin: true` custom claim sunucu tarafında doğrulanır; sonra ayrı `vyra-admin-users` Supabase Edge Function'ı Firestore REST API üzerinden yalnızca gerekli VIP alanlarını günceller. Her işlem `adminAuditLogs` koleksiyonuna yazılır.
+
+### Edge Function kurulumu
+
+Kaynak kodu repository kökündeki `supabase/functions/vyra-admin-users/index.ts` dosyasındadır. Kendi Flutter/Supabase projenin `supabase` klasörüne bu fonksiyonu kopyala.
+
+1. Google Cloud'da ayrı bir servis hesabı oluştur: `vyra-admin-firestore`.
+2. Bu servis hesabına yalnızca `Cloud Datastore User` (`roles/datastore.user`) rolünü ver ve JSON anahtarı oluştur. Bu anahtarı web repository'ye veya Flutter asset'lerine koyma.
+3. Supabase CLI ile proje bağlantısı kurulu proje kökünde şu secret'ları kaydet:
+   - `FIREBASE_PROJECT_ID` = `vyra-740b8`
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` = servis hesabı JSON dosyasının tam içeriği
+4. Fonksiyonu Firebase token doğrulamasını kendi içinde yaptığı için Supabase gateway JWT kontrolünü kapatarak dağıt:
+
+```bash
+supabase functions deploy vyra-admin-users --no-verify-jwt
+```
+
+Fonksiyon, CORS için `https://www.gorkemcem.com` origin'ine izin verir. Yerel test gerekiyorsa izin verilen origin listesine kendi geliştirme adresini ekle.
