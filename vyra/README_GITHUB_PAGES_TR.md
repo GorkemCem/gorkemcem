@@ -122,5 +122,8 @@ Fonksiyon, CORS için `https://www.gorkemcem.com` origin'ine izin verir. Yerel t
 - Kullanıcı arama sonuçlarından `Profili aç` ile fotoğraflar ve herkese açık profil alanları panel içinde görüntülenir. E-posta, telefon, doğum tarihi ve özel rıza alanları bu pencerede gösterilmez.
 - `Uygulamayı engelle` işlemi hedef kullanıcının `users/{uid}` belgesine `adminBlocked: true` yazar. Flutter `AuthGate` bu alanı canlı dinler ve erişimi kısıtlanmış ekranı gösterir.
 - `Erişimi aç` işlemi `adminBlocked: false` yazar; canlı Firestore akışı erişimi tekrar açar.
+- Kullanıcı kartındaki Moderasyon araçları, uygulama içi `admin_warning` bildirimi gönderebilir; bu işlem cihazlara FCM push göndermez.
+- 24 saat, 7 gün veya 30 gün süreli kısıtlamalar `adminBlockedUntil` alanına zaman damgası yazar. Kalıcı engelde bu alan boş kalır. Flutter AuthGate bitiş saatini kontrol eder ve süre dolduğunda oturumu yenileterek erişimi geri verir.
+- Her uyarı, süreli kısıtlama, kalıcı engel ve engel kaldırma işlemi `adminAuditLogs` koleksiyonuna kaydedilir.
 - Bu, `blocks` koleksiyonundaki kullanıcı-kullanıcı engelinden farklıdır. Uygulama genelinde yönetici erişim engelidir.
 - Kritik güvenlik: Firestore'da `allow read, write: if true;` catch-all kuralı duruyorsa kullanıcı kendi belgesindeki `adminBlocked` alanını doğrudan değiştirebilir. Bu nedenle engeli üretimde güvenilir biçimde uygulamadan önce Firestore Rules güvenli şekilde düzenlenmeli ve tüm uygulama akışları Rules Emulator/Simulator'da test edilmelidir. Mevcut açık kural kaldırılmadan bu engel güvenlik kontrolü sayılmaz.
