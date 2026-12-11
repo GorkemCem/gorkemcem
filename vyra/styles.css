@@ -55,3 +55,118 @@
     margin-left: 50px;
   }
 }
+
+
+/* User profile detail modal */
+.profile-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(1, 8, 6, .78);
+  backdrop-filter: blur(12px);
+}
+.profile-modal {
+  width: min(760px, 100%);
+  max-height: min(86vh, 900px);
+  overflow: auto;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: linear-gradient(145deg, #142c27, #091a16);
+  box-shadow: var(--shadow);
+}
+.profile-modal-head,
+.profile-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.profile-modal-head { margin-bottom: 18px; }
+.profile-modal-head h2 {
+  margin: 4px 0 0;
+  font: 800 20px Manrope;
+}
+.profile-modal-user {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: #0b1b17;
+}
+.profile-modal-avatar {
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  overflow: hidden;
+}
+.profile-modal-user-main { min-width: 0; }
+.profile-modal-user-main strong,
+.profile-modal-user-main small { display: block; }
+.profile-modal-user-main strong { font-size: 15px; }
+.profile-modal-user-main small {
+  color: var(--muted);
+  font-size: 10px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.profile-modal-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 9px;
+  margin: 16px 0;
+}
+.profile-modal-photos img {
+  display: block;
+  width: 100%;
+  height: 155px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #071713;
+}
+.profile-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin: 15px 0;
+}
+.profile-detail-item {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0b1b17;
+}
+.profile-detail-item span {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.profile-detail-item strong {
+  display: block;
+  color: var(--text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.profile-modal-foot {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+@media(max-width:720px) {
+  .profile-modal-backdrop { padding: 8px; }
+  .profile-modal {
+    max-height: 92vh;
+    padding: 15px;
+    border-radius: 18px;
+  }
+  .profile-detail-grid { grid-template-columns: 1fr; }
+  .user-vip-controls { margin-left: 0; }
+}
