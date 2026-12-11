@@ -285,6 +285,11 @@ Deno.serve(async (request) => {
     const now = new Date();
     let result;
     if (action === "blockUser" || action === "unblockUser") {
+      if (admin.uid === uid) {
+        return jsonResponse({
+          error: "Yönetici kendi hesabının uygulama erişimini değiştiremez."
+        }, 400, origin);
+      }
       const blocked = action === "blockUser";
       await patchUserDocument(
         accessToken,
