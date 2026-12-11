@@ -685,7 +685,7 @@ async function openUserProfile(uid) {
         '</section>' +
         '<section class="profile-modal-section"><div class="profile-section-heading">' +
           '<h3>Profil bilgileri</h3><span class="tag">' +
-          details.length + ' alan</span></div>' +
+          profileFields.filter(([, key]) => user[key] !== undefined && user[key] !== null && user[key] !== '').length + ' alan</span></div>' +
           '<div class="profile-detail-grid">' +
             (details || '<div class="empty">Görüntülenecek profil bilgisi yok.</div>') +
           '</div></section>' +
