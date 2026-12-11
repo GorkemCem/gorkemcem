@@ -268,7 +268,7 @@ Deno.serve(async (request) => {
     const action = body?.action;
     const uid = typeof body?.uid === "string" ? body.uid.trim() : "";
 
-    if (!uid || uid.length > 128 || /[\\/\s]/.test(uid)) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) {
       return jsonResponse({error: "Geçerli kullanıcı UID gerekli."}, 400, origin);
     }
     if (!["grantVip", "revokeVip"].includes(action)) {
@@ -293,6 +293,11 @@ Deno.serve(async (request) => {
       const fields = user.fields || {};
       const currentVip = fields.isVip?.booleanValue === true;
       const currentExpiryRaw = fields.vipUntil?.timestampValue;
+      if (currentVip && !currentExpiryRaw) {
+        return jsonResponse({
+          error: "Bu kullanıcının VIP üyeliği süresiz. Önce mevcut VIP'yi kaldır."
+        }, 409, origin);
+      }
       const currentExpiry = currentExpiryRaw
         ? new Date(currentExpiryRaw).getTime()
         : 0;
