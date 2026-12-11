@@ -415,9 +415,15 @@ async function openUserProfile(uid) {
       .join(' ')
       .trim() || user.name || 'İsimsiz kullanıcı';
 
+    const mediaImages = Array.isArray(user.profileMedia)
+      ? user.profileMedia
+          .filter(item => item && item.type !== 'video')
+          .map(item => item.url)
+      : [];
     const imageCandidates = [
       ...(Array.isArray(user.photoUrls) ? user.photoUrls : []),
       ...(Array.isArray(user.photos) ? user.photos : []),
+      ...mediaImages,
       user.photoUrl
     ];
     const photos = [...new Set(imageCandidates.map(safeImageUrl).filter(Boolean))];
@@ -426,17 +432,20 @@ async function openUserProfile(uid) {
       ['Yaş', 'age'],
       ['Şehir', 'city'],
       ['Cinsiyet', 'gender'],
-      ['İlişki amacı', 'relationshipGoal'],
-      ['Aradığı', 'lookingFor'],
+      ['İlişki amacı', 'intent'],
+      ['Bağlantıya açıklık', 'connectionOpenTo'],
+      ['İlişki türleri', 'relationshipTypes'],
+      ['Tercihler', 'datingPreferences'],
       ['Meslek', 'occupation'],
-      ['Hakkında', 'bio'],
       ['Boy', 'height'],
       ['Medeni durum', 'maritalStatus'],
       ['Saç rengi', 'hairColor'],
       ['Göz rengi', 'eyeColor'],
-      ['Ten rengi', 'skinTone'],
-      ['İlgi alanları', 'interests'],
-      ['Hobiler', 'hobbies']
+      ['Ten rengi', 'skinColor'],
+      ['Hobiler', 'hobbies'],
+      ['Alkol kullanımı', 'alcoholUse'],
+      ['Sigara kullanımı', 'smoking'],
+      ['Çocuk durumu', 'childrenStatus']
     ];
     const details = profileFields
       .filter(([, key]) => user[key] !== undefined &&
