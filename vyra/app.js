@@ -451,9 +451,11 @@ function renderUsers(content) {
   }
 
   async function findUsers(term) {
-    const exact = await getDoc(doc(state.db, 'users', term));
-    if (exact.exists()) {
-      return [{uid: exact.id, ...exact.data()}];
+    if (!term.includes('/')) {
+      const exact = await getDoc(doc(state.db, 'users', term));
+      if (exact.exists()) {
+        return [{uid: exact.id, ...exact.data()}];
+      }
     }
 
     const words = term.split(/\s+/).filter(Boolean);
