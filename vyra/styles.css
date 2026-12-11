@@ -316,3 +316,61 @@
     width: 100%;
   }
 }
+
+
+/* Moderation controls */
+.user-moderation-details {
+  flex: 1 1 100%;
+  margin-top: 3px;
+  min-width: 250px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0a1915;
+  padding: 9px 11px;
+}
+.user-moderation-details summary {
+  cursor: pointer;
+  color: #b6d7c8;
+  font-size: 11px;
+  font-weight: 800;
+  list-style-position: inside;
+}
+.user-moderation-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.user-moderation-reason {
+  min-width: min(250px, 100%);
+  flex: 1 1 190px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #071411;
+  color: var(--text);
+  font-size: 11px;
+}
+.user-moderation-help {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+@media(max-width:720px) {
+  .user-moderation-details {
+    min-width: 0;
+    width: 100%;
+  }
+  .user-moderation-tools {
+    align-items: stretch;
+  }
+  .user-moderation-tools > * {
+    flex: 1 1 100%;
+  }
+  .user-moderation-reason {
+    min-width: 0;
+  }
+}
