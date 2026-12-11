@@ -209,6 +209,36 @@ async function patchUserDocument(accessToken, uid, fields, maskFields) {
 }
 
 
+async function createUserNotification(accessToken, uid, title, body) {
+  const response = await fetch(
+    `${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}/notifications`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        fields: {
+          type: {stringValue: "admin_warning"},
+          title: {stringValue: title},
+          body: {stringValue: body},
+          read: {booleanValue: false},
+          source: {stringValue: "admin"},
+          createdAt: {timestampValue: new Date().toISOString()},
+        },
+      }),
+    },
+  );
+  if (!response.ok) {
+    const details = await response.text();
+    console.error("Admin warning notification failed:", details);
+    throw new Error("Yönetici uyarısı kullanıcı bildirimlerine yazılamadı.");
+  }
+  return response.json();
+}
+
+
 async function writeAudit(accessToken, admin, action, details) {
   const fields = {
     adminUid: {stringValue: admin.uid},
@@ -272,7 +302,7 @@ Deno.serve(async (request) => {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) {
       return jsonResponse({error: "Geçerli kullanıcı UID gerekli."}, 400, origin);
     }
-    if (!["grantVip", "revokeVip", "blockUser", "unblockUser"].includes(action)) {
+    if (!["grantVip", "revokeVip", "blockUser", "unblockUser", "warnUser", "suspendUser"].includes(action)) {
       return jsonResponse({error: "Geçersiz VIP işlemi."}, 400, origin);
     }
 
@@ -284,35 +314,114 @@ Deno.serve(async (request) => {
 
     const now = new Date();
     let result;
-    if (action === "blockUser" || action === "unblockUser") {
+    if (action === "warnUser") {
+      const message = typeof body?.message === "string" ? body.message.trim() : "";
+      if (message.length < 5 || message.length > 1000) {
+        return jsonResponse({
+          error: "Uyarı mesajı 5 ile 1000 karakter arasında olmalı."
+        }, 400, origin);
+      }
+
+      const notification = await createUserNotification(
+        accessToken,
+        uid,
+        "VYRA yönetici uyarısı",
+        message,
+      );
+      result = {ok: true, uid, warningSent: true, notificationId: notification.name};
+      await writeAudit(accessToken, admin, "user_warned", {uid, message});
+    } else if (
+      action === "blockUser" ||
+      action === "suspendUser" ||
+      action === "unblockUser"
+    ) {
       if (admin.uid === uid) {
         return jsonResponse({
           error: "Yönetici kendi hesabının uygulama erişimini değiştiremez."
         }, 400, origin);
       }
-      const blocked = action === "blockUser";
-      await patchUserDocument(
-        accessToken,
-        uid,
-        {
-          adminBlocked: {booleanValue: blocked},
-          adminBlockedAt: blocked
-            ? {timestampValue: now.toISOString()}
-            : {nullValue: null},
-          adminBlockedBy: blocked
-            ? {stringValue: admin.uid}
-            : {nullValue: null},
-        },
-        ["adminBlocked", "adminBlockedAt", "adminBlockedBy"],
-      );
 
-      result = {ok: true, uid, blocked};
-      await writeAudit(
-        accessToken,
-        admin,
-        blocked ? "user_blocked" : "user_unblocked",
-        {uid},
-      );
+      if (action === "unblockUser") {
+        await patchUserDocument(
+          accessToken,
+          uid,
+          {
+            adminBlocked: {booleanValue: false},
+            adminBlockedAt: {nullValue: null},
+            adminBlockedBy: {nullValue: null},
+            adminBlockedUntil: {nullValue: null},
+            adminBlockReason: {nullValue: null},
+            adminBlockType: {nullValue: null},
+          },
+          [
+            "adminBlocked",
+            "adminBlockedAt",
+            "adminBlockedBy",
+            "adminBlockedUntil",
+            "adminBlockReason",
+            "adminBlockType",
+          ],
+        );
+        result = {ok: true, uid, blocked: false};
+        await writeAudit(accessToken, admin, "user_unblocked", {uid});
+      } else {
+        const durationHours = action === "blockUser"
+          ? 0
+          : Number(body?.durationHours);
+        const allowedHours = [0, 24, 168, 720];
+        if (!allowedHours.includes(durationHours)) {
+          return jsonResponse({
+            error: "Kısıtlama süresi 24 saat, 7 gün, 30 gün veya kalıcı olmalı."
+          }, 400, origin);
+        }
+        const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+        if (reason.length < 3 || reason.length > 500) {
+          return jsonResponse({
+            error: "Kısıtlama nedeni 3 ile 500 karakter arasında olmalı."
+          }, 400, origin);
+        }
+        const expiresAt = durationHours > 0
+          ? new Date(now.getTime() + durationHours * 60 * 60 * 1000)
+          : null;
+        const restrictionType = durationHours > 0 ? "temporary" : "permanent";
+
+        await patchUserDocument(
+          accessToken,
+          uid,
+          {
+            adminBlocked: {booleanValue: true},
+            adminBlockedAt: {timestampValue: now.toISOString()},
+            adminBlockedBy: {stringValue: admin.uid},
+            adminBlockedUntil: expiresAt
+              ? {timestampValue: expiresAt.toISOString()}
+              : {nullValue: null},
+            adminBlockReason: {stringValue: reason},
+            adminBlockType: {stringValue: restrictionType},
+          },
+          [
+            "adminBlocked",
+            "adminBlockedAt",
+            "adminBlockedBy",
+            "adminBlockedUntil",
+            "adminBlockReason",
+            "adminBlockType",
+          ],
+        );
+        result = {
+          ok: true,
+          uid,
+          blocked: true,
+          restrictionType,
+          durationHours,
+          expiresAt: expiresAt ? expiresAt.toISOString() : null,
+        };
+        await writeAudit(
+          accessToken,
+          admin,
+          durationHours > 0 ? "user_suspended" : "user_blocked",
+          {uid, durationHours, reason, expiresAt: expiresAt?.toISOString() || "permanent"},
+        );
+      }
     } else if (action === "grantVip") {
       const plan = body?.plan;
       const durationDays = PLAN_DAYS[plan];
