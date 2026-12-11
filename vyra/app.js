@@ -337,6 +337,14 @@ function statusPill(status) {
   return `<span class="status status-${cls}">${esc(labels[status] || status || '—')}</span>`;
 }
 
+function adminRestrictionIsActive(user) {
+  if (user?.adminBlocked !== true) return false;
+  if (!user.adminBlockedUntil) return true;
+  const expiry = millis(user.adminBlockedUntil);
+  // Treat an unparseable expiry conservatively as permanent until reviewed.
+  return expiry === 0 || expiry > Date.now();
+}
+
 async function loadProfile(uid) {
   if (!uid) return null;
   const snap = await getDoc(doc(state.db, 'users', uid));
@@ -485,9 +493,14 @@ async function openUserProfile(uid) {
     ).length;
     const vipActive = user.isVip === true &&
       (!user.vipUntil || millis(user.vipUntil) > Date.now());
-    const accessStatus = user.adminBlocked === true
-      ? 'Uygulama erişimi kapalı'
-      : 'Uygulama erişimi açık';
+    const restrictionActive = adminRestrictionIsActive(user);
+    const accessStatus = restrictionActive
+      ? (user.adminBlockedUntil
+          ? 'Geçici erişim kısıtlaması aktif'
+          : 'Kalıcı erişim engeli aktif')
+      : (user.adminBlocked === true
+          ? 'Önceki kısıtlamanın süresi dolmuş'
+          : 'Uygulama erişimi açık');
     const vipStatus = vipActive
       ? (user.vipUntil
           ? 'VIP · ' + dateText(user.vipUntil) + ' tarihine kadar'
@@ -552,7 +565,10 @@ async function openUserProfile(uid) {
     if (user.vipPlan) accountFields.push(['VIP planı', String(user.vipPlan)]);
     if (user.vipGrantedAt) accountFields.push(['VIP veriliş tarihi', dateText(user.vipGrantedAt)]);
     if (user.vipGrantedBy) accountFields.push(['VIP veren yönetici UID', String(user.vipGrantedBy)]);
-    if (user.adminBlockedAt) accountFields.push(['Erişim engeli tarihi', dateText(user.adminBlockedAt)]);
+    if (user.adminBlockedAt) accountFields.push(['Son erişim kısıtlama tarihi', dateText(user.adminBlockedAt)]);
+    if (user.adminBlockedUntil) accountFields.push(['Kısıtlama bitişi', dateText(user.adminBlockedUntil)]);
+    if (user.adminBlockType) accountFields.push(['Kısıtlama türü', user.adminBlockType === 'temporary' ? 'Süreli' : 'Kalıcı']);
+    if (user.adminBlockReason) accountFields.push(['Kısıtlama nedeni', String(user.adminBlockReason)]);
     if (user.adminBlockedBy) accountFields.push(['Engeli koyan yönetici UID', String(user.adminBlockedBy)]);
 
     const accountMarkup = accountFields.map(([label, value]) =>
@@ -621,7 +637,9 @@ async function openUserProfile(uid) {
     const actionLabels = {
       vip_granted:'VIP verildi',
       vip_revoked:'VIP kaldırıldı',
-      user_blocked:'Uygulama erişimi engellendi',
+      user_warned:'Kullanıcıya uyarı gönderildi',
+      user_suspended:'Süreli erişim kısıtlaması uygulandı',
+      user_blocked:'Uygulama erişimi kalıcı olarak engellendi',
       user_unblocked:'Uygulama erişimi açıldı',
       verification_approved:'Profil doğrulandı',
       verification_rejected:'Doğrulama reddedildi'
@@ -898,11 +916,11 @@ function renderUsers(content) {
             <small>${esc(user.city || 'Şehir belirtilmemiş')}</small>
             <small class="uid">${esc(user.uid)}</small>
             <small>
-              ${user.adminBlocked
+              ${adminRestrictionIsActive(user)
                 ? (user.adminBlockedUntil
                     ? 'Erişim kısıtlı · Bitiş: ' + esc(dateText(user.adminBlockedUntil))
                     : 'Kalıcı uygulama engeli aktif')
-                : 'Uygulama erişimi açık'}
+                : (user.adminBlocked === true ? 'Önceki kısıtlamanın süresi dolmuş' : 'Uygulama erişimi açık')}
               · ${user.isVerified || user.verified ? 'Doğrulanmış' : 'Doğrulanmamış'}
             </small>
             <span class="user-vip-state ${vipClass}">${esc(vipText)}</span>
@@ -910,9 +928,9 @@ function renderUsers(content) {
           <div class="user-vip-controls">
             <button class="btn btn-secondary btn-small"
               data-user-profile="${esc(user.uid)}" type="button">Profili aç</button>
-            <button class="btn ${user.adminBlocked ? 'btn-danger' : 'btn-ghost'} btn-small"
+            <button class="btn ${adminRestrictionIsActive(user) ? 'btn-danger' : 'btn-ghost'} btn-small"
               data-user-block="${esc(user.uid)}"
-              type="button">${user.adminBlocked ? 'Erişimi aç' : 'Kalıcı engelle'}</button>
+              type="button">${adminRestrictionIsActive(user) ? 'Erişimi aç' : 'Kalıcı engelle'}</button>
             <select class="select-small vip-plan-select" data-vip-plan="${esc(user.uid)}">
               <option value="daily">Günlük · 1 gün</option>
               <option value="monthly" selected>Aylık · 30 gün</option>
@@ -962,7 +980,7 @@ function renderUsers(content) {
       button.addEventListener('click', async () => {
         const uid = button.dataset.userBlock;
         const target = rows.find(item => item.uid === uid);
-        const currentlyBlocked = target?.adminBlocked === true;
+        const currentlyBlocked = adminRestrictionIsActive(target);
         const action = currentlyBlocked ? 'unblockUser' : 'blockUser';
         const question = currentlyBlocked
           ? `${displayName(target || {})} kullanıcısının uygulama erişimi yeniden açılsın mı?`
@@ -1035,7 +1053,7 @@ function renderUsers(content) {
           reasonInput?.focus();
           return;
         }
-        if (target?.adminBlocked === true) {
+        if (adminRestrictionIsActive(target)) {
           toast('Kullanıcının zaten aktif bir erişim kısıtlaması var. Önce erişimi aç.', true);
           return;
         }
