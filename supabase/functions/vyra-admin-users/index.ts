@@ -209,48 +209,6 @@ async function patchUserDocument(accessToken, uid, fields, maskFields) {
 }
 
 
-async function setBlockDocument(accessToken, blockerUid, blockedUid) {
-  const blockId = blockerUid + "_" + blockedUid;
-  const url = new URL(FIRESTORE_BASE + "/blocks/" + encodeURIComponent(blockId));
-  for (const field of ["blockerId", "blockedId", "createdAt", "source"]) {
-    url.searchParams.append("updateMask.fieldPaths", field);
-  }
-  const fields = {
-    blockerId: {stringValue: blockerUid},
-    blockedId: {stringValue: blockedUid},
-    createdAt: {timestampValue: new Date().toISOString()},
-    source: {stringValue: "admin"},
-  };
-  const response = await fetch(url, {
-    method: "PATCH",
-    headers: {
-      Authorization: "Bearer " + accessToken,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({fields}),
-  });
-  if (!response.ok) {
-    console.error("Block write error:", await response.text());
-    throw new Error("Kullanıcı engeli kaydedilemedi.");
-  }
-}
-
-async function deleteBlockDocument(accessToken, blockerUid, blockedUid) {
-  const blockId = blockerUid + "_" + blockedUid;
-  const response = await fetch(
-    FIRESTORE_BASE + "/blocks/" + encodeURIComponent(blockId),
-    {
-      method: "DELETE",
-      headers: {Authorization: "Bearer " + accessToken},
-    },
-  );
-  if (!response.ok && response.status !== 404) {
-    console.error("Block delete error:", await response.text());
-    throw new Error("Kullanıcı engeli kaldırılamadı.");
-  }
-}
-
-
 async function writeAudit(accessToken, admin, action, details) {
   const fields = {
     adminUid: {stringValue: admin.uid},
@@ -327,21 +285,29 @@ Deno.serve(async (request) => {
     const now = new Date();
     let result;
     if (action === "blockUser" || action === "unblockUser") {
-      if (admin.uid === uid) {
-        return jsonResponse({
-          error: "Yönetici hesabı kendi hesabını engelleyemez."
-        }, 400, origin);
-      }
+      const blocked = action === "blockUser";
+      await patchUserDocument(
+        accessToken,
+        uid,
+        {
+          adminBlocked: {booleanValue: blocked},
+          adminBlockedAt: blocked
+            ? {timestampValue: now.toISOString()}
+            : {nullValue: null},
+          adminBlockedBy: blocked
+            ? {stringValue: admin.uid}
+            : {nullValue: null},
+        },
+        ["adminBlocked", "adminBlockedAt", "adminBlockedBy"],
+      );
 
-      if (action === "blockUser") {
-        await setBlockDocument(accessToken, admin.uid, uid);
-        result = {ok: true, uid, blocked: true};
-        await writeAudit(accessToken, admin, "user_blocked", {uid});
-      } else {
-        await deleteBlockDocument(accessToken, admin.uid, uid);
-        result = {ok: true, uid, blocked: false};
-        await writeAudit(accessToken, admin, "user_unblocked", {uid});
-      }
+      result = {ok: true, uid, blocked};
+      await writeAudit(
+        accessToken,
+        admin,
+        blocked ? "user_blocked" : "user_unblocked",
+        {uid},
+      );
     } else if (action === "grantVip") {
       const plan = body?.plan;
       const durationDays = PLAN_DAYS[plan];
