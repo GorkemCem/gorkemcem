@@ -391,6 +391,124 @@ async function renderBlocks(content) {
     <section class="panel"><div class="table-wrap"><table class="table"><thead><tr><th>Engelleyen</th><th>Engellenen</th><th>Tarih</th><th>Kaynak</th><th>Belge kimliği</th></tr></thead><tbody>${state.blocks.length?state.blocks.map(b=>`<tr><td><span class="primary-cell">${esc(b.blocker?.name||b.blockerId||'—')}</span><span class="secondary-cell">${esc(b.blockerId||'')}</span></td><td><span class="primary-cell">${esc(b.blocked?.name||b.blockedId||'—')}</span><span class="secondary-cell">${esc(b.blockedId||'')}</span></td><td>${dateText(b.createdAt)}</td><td><span class="tag">${esc(b.source||'—')}</span></td><td><span class="secondary-cell">${esc(b.id)}</span></td></tr>`).join(''):'<tr><td colspan="5"><div class="empty">Henüz engelleme kaydı bulunamadı.</div></td></tr>'}</tbody></table></div></section>`;
 }
 
+function closeUserProfileModal() {
+  document.getElementById('user-profile-modal')?.remove();
+}
+
+async function openUserProfile(uid) {
+  closeUserProfileModal();
+  const overlay = document.createElement('div');
+  overlay.id = 'user-profile-modal';
+  overlay.className = 'profile-modal-backdrop';
+  overlay.innerHTML = '<div class="profile-modal"><div class="empty">Profil yükleniyor…</div></div>';
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', event => {
+    if (event.target === overlay) closeUserProfileModal();
+  });
+
+  try {
+    const user = await loadProfile(uid);
+    if (!user) throw new Error('Kullanıcı profili bulunamadı.');
+
+    const display = [user.firstName, user.lastName]
+      .filter(value => typeof value === 'string' && value.trim())
+      .join(' ')
+      .trim() || user.name || 'İsimsiz kullanıcı';
+
+    const imageCandidates = [
+      ...(Array.isArray(user.photoUrls) ? user.photoUrls : []),
+      ...(Array.isArray(user.photos) ? user.photos : []),
+      user.photoUrl
+    ];
+    const photos = [...new Set(imageCandidates.map(safeImageUrl).filter(Boolean))];
+
+    const profileFields = [
+      ['Yaş', 'age'],
+      ['Şehir', 'city'],
+      ['Cinsiyet', 'gender'],
+      ['İlişki amacı', 'relationshipGoal'],
+      ['Aradığı', 'lookingFor'],
+      ['Meslek', 'occupation'],
+      ['Hakkında', 'bio'],
+      ['Boy', 'height'],
+      ['Medeni durum', 'maritalStatus'],
+      ['Saç rengi', 'hairColor'],
+      ['Göz rengi', 'eyeColor'],
+      ['Ten rengi', 'skinTone'],
+      ['İlgi alanları', 'interests'],
+      ['Hobiler', 'hobbies']
+    ];
+    const details = profileFields
+      .filter(([, key]) => user[key] !== undefined &&
+        user[key] !== null && user[key] !== '')
+      .map(([label, key]) => {
+        const value = Array.isArray(user[key])
+          ? user[key].join(', ')
+          : String(user[key]);
+        return '<div class="profile-detail-item"><span>' +
+          esc(label) + '</span><strong>' + esc(value) +
+          '</strong></div>';
+      }).join('');
+
+    const vipActive = user.isVip === true &&
+      (!user.vipUntil || millis(user.vipUntil) > Date.now());
+    const vipStatus = vipActive
+      ? (user.vipUntil
+          ? 'VIP · ' + dateText(user.vipUntil) + ' tarihine kadar'
+          : 'VIP · Süresiz')
+      : (user.isVip === true ? 'VIP süresi dolmuş' : 'Standart üyelik');
+
+    const photoMarkup = photos.length
+      ? '<div class="profile-modal-photos">' + photos.map((src, index) =>
+          '<a href="' + esc(src) + '" target="_blank" rel="noopener noreferrer" ' +
+          'aria-label="Profil fotoğrafı ' + (index + 1) + '">' +
+          '<img src="' + esc(src) + '" loading="lazy" alt="Profil fotoğrafı ' +
+          (index + 1) + '" /></a>'
+        ).join('') + '</div>'
+      : '<div class="hint">Profil fotoğrafı bulunamadı.</div>';
+
+    overlay.innerHTML =
+      '<section class="profile-modal" role="dialog" aria-modal="true" ' +
+      'aria-labelledby="profile-modal-title">' +
+        '<header class="profile-modal-head"><div>' +
+          '<div class="page-kicker">VYRA · USER PROFILE</div>' +
+          '<h2 id="profile-modal-title">Kullanıcı profili</h2></div>' +
+          '<button class="btn btn-ghost btn-small" id="close-profile-modal" ' +
+          'type="button" aria-label="Kapat">✕</button></header>' +
+        '<div class="profile-modal-user">' +
+          '<div class="avatar profile-modal-avatar">' +
+            (photos[0] ? '<img src="' + esc(photos[0]) + '" alt="" />' :
+              esc(display.slice(0, 1).toLocaleUpperCase('tr-TR'))) +
+          '</div><div class="profile-modal-user-main">' +
+            '<strong>' + esc(display) + '</strong>' +
+            '<small>' + esc(user.city || 'Şehir belirtilmemiş') + '</small>' +
+            '<small class="uid">' + esc(user.uid || uid) + '</small>' +
+            '<span class="user-vip-state ' + (vipActive ? 'active' : 'inactive') +
+              '">' + esc(vipStatus) + '</span>' +
+          '</div></div>' +
+        photoMarkup +
+        '<div class="profile-detail-grid">' +
+          (details || '<div class="empty">Görüntülenecek profil bilgisi yok.</div>') +
+        '</div><footer class="profile-modal-foot">' +
+          '<span class="hint">Profil bilgileri Firestore üzerinden görüntülenir.</span>' +
+          '<button class="btn btn-secondary btn-small" id="profile-modal-done" ' +
+          'type="button">Kapat</button></footer></section>';
+
+    overlay.querySelector('#close-profile-modal')
+      ?.addEventListener('click', closeUserProfileModal);
+    overlay.querySelector('#profile-modal-done')
+      ?.addEventListener('click', closeUserProfileModal);
+  } catch (error) {
+    overlay.innerHTML =
+      '<section class="profile-modal"><header class="profile-modal-head">' +
+      '<h2>Profil açılamadı</h2><button class="btn btn-ghost btn-small" ' +
+      'id="close-profile-modal" type="button">✕</button></header>' +
+      '<div class="empty">' + esc(firebaseError(error)) + '</div></section>';
+    overlay.querySelector('#close-profile-modal')
+      ?.addEventListener('click', closeUserProfileModal);
+  }
+}
+
 function renderUsers(content) {
   content.innerHTML = `
     <div class="section-head">
@@ -499,7 +617,7 @@ function renderUsers(content) {
     }
 
     const tokens = words.map(word => word.toLocaleLowerCase('tr-TR'));
-    return [...unique.values()]
+    const matched = [...unique.values()]
       .filter(user => {
         const searchable = [
           user.name,
@@ -510,6 +628,13 @@ function renderUsers(content) {
       })
       .sort((a, b) => displayName(a).localeCompare(displayName(b), 'tr'))
       .slice(0, 30);
+
+    return Promise.all(matched.map(async user => {
+      const blockId = state.uid + '_' + user.uid;
+      const blockSnap = await getDoc(doc(state.db, 'blocks', blockId))
+        .catch(() => null);
+      return {...user, adminBlocked: blockSnap?.exists() === true};
+    }));
   }
 
   function renderUserCards(rows) {
@@ -553,6 +678,11 @@ function renderUsers(content) {
             <span class="user-vip-state ${vipClass}">${esc(vipText)}</span>
           </div>
           <div class="user-vip-controls">
+            <button class="btn btn-secondary btn-small"
+              data-user-profile="${esc(user.uid)}" type="button">Profili aç</button>
+            <button class="btn ${user.adminBlocked ? 'btn-danger' : 'btn-ghost'} btn-small"
+              data-user-block="${esc(user.uid)}"
+              type="button">${user.adminBlocked ? 'Engeli kaldır' : 'Engelle'}</button>
             <select class="select-small vip-plan-select" data-vip-plan="${esc(user.uid)}">
               <option value="daily">Günlük · 1 gün</option>
               <option value="monthly" selected>Aylık · 30 gün</option>
