@@ -400,7 +400,7 @@ async function openUserProfile(uid) {
   const overlay = document.createElement('div');
   overlay.id = 'user-profile-modal';
   overlay.className = 'profile-modal-backdrop';
-  overlay.innerHTML = '<div class="profile-modal"><div class="empty">Profil yükleniyor…</div></div>';
+  overlay.innerHTML = '<div class="profile-modal"><div class="empty">Profil ve yönetim geçmişi yükleniyor…</div></div>';
   document.body.appendChild(overlay);
   overlay.addEventListener('click', event => {
     if (event.target === overlay) closeUserProfileModal();
@@ -415,11 +415,11 @@ async function openUserProfile(uid) {
       .join(' ')
       .trim() || user.name || 'İsimsiz kullanıcı';
 
-    const mediaImages = Array.isArray(user.profileMedia)
-      ? user.profileMedia
-          .filter(item => item && item.type !== 'video')
-          .map(item => item.url)
-      : [];
+    const mediaItems = Array.isArray(user.profileMedia) ? user.profileMedia : [];
+    const mediaImages = mediaItems
+      .filter(item => item && item.type !== 'video')
+      .map(item => item.url);
+    const videos = mediaItems.filter(item => item && item.type === 'video');
     const imageCandidates = [
       ...(Array.isArray(user.photoUrls) ? user.photoUrls : []),
       ...(Array.isArray(user.photos) ? user.photos : []),
@@ -427,6 +427,85 @@ async function openUserProfile(uid) {
       user.photoUrl
     ];
     const photos = [...new Set(imageCandidates.map(safeImageUrl).filter(Boolean))];
+
+    // Each history query is isolated: a missing/denied history collection
+    // must not prevent the core profile from opening.
+    const readRows = async ref => {
+      try {
+        const snap = await getDocs(ref);
+        return {rows: snap.docs.map(item => ({id:item.id, ...item.data()})), available:true};
+      } catch (error) {
+        console.warn('Kullanıcı geçmişi okunamadı:', error);
+        return {rows:[], available:false};
+      }
+    };
+
+    const [reportsReceivedResult, reportsFiledResult, blocksMadeResult,
+      blocksReceivedResult, auditResult] = await Promise.all([
+      readRows(query(
+        collection(state.db, 'userReports'),
+        where('reportedUserId', '==', uid),
+        limit(100)
+      )),
+      readRows(query(
+        collection(state.db, 'userReports'),
+        where('reporterId', '==', uid),
+        limit(100)
+      )),
+      readRows(query(
+        collection(state.db, 'blocks'),
+        where('blockerId', '==', uid),
+        limit(100)
+      )),
+      readRows(query(
+        collection(state.db, 'blocks'),
+        where('blockedId', '==', uid),
+        limit(100)
+      )),
+      readRows(query(
+        collection(state.db, 'adminAuditLogs'),
+        where('details.uid', '==', uid),
+        limit(100)
+      ))
+    ]);
+
+    const reportsReceived = reportsReceivedResult.rows
+      .sort((a,b) => millis(b.createdAt)-millis(a.createdAt));
+    const reportsFiled = reportsFiledResult.rows
+      .sort((a,b) => millis(b.createdAt)-millis(a.createdAt));
+    const blocksMade = blocksMadeResult.rows
+      .sort((a,b) => millis(b.createdAt)-millis(a.createdAt));
+    const blocksReceived = blocksReceivedResult.rows
+      .sort((a,b) => millis(b.createdAt)-millis(a.createdAt));
+    const auditRows = auditResult.rows
+      .sort((a,b) => millis(b.createdAt)-millis(a.createdAt));
+
+    const pendingReports = reportsReceived.filter(item =>
+      (item.status || 'pending') === 'pending'
+    ).length;
+    const vipActive = user.isVip === true &&
+      (!user.vipUntil || millis(user.vipUntil) > Date.now());
+    const accessStatus = user.adminBlocked === true
+      ? 'Uygulama erişimi kapalı'
+      : 'Uygulama erişimi açık';
+    const vipStatus = vipActive
+      ? (user.vipUntil
+          ? 'VIP · ' + dateText(user.vipUntil) + ' tarihine kadar'
+          : 'VIP · Süresiz')
+      : (user.isVip === true ? 'VIP süresi dolmuş' : 'Standart üyelik');
+    const lastSeenMs = millis(user.lastSeen);
+    const recentlyActive = lastSeenMs > 0 &&
+      Date.now() >= lastSeenMs &&
+      Date.now() - lastSeenMs <= 24 * 60 * 60 * 1000;
+    const activityText = user.lastSeen
+      ? (recentlyActive ? 'Son 24 saat içinde aktifti' : 'Son 24 saatten daha eski')
+      : (user.isOnline === true ? 'Aktiflik işareti mevcut' : 'Aktivite bilgisi yok');
+    const profileStatus = user.profileCompleted === true
+      ? 'Profil tamamlandı'
+      : 'Profil tamamlanmamış';
+    const verifiedStatus = user.isVerified === true || user.verified === true
+      ? 'Doğrulanmış'
+      : 'Doğrulanmamış';
 
     const profileFields = [
       ['Yaş', 'age'],
@@ -453,22 +532,38 @@ async function openUserProfile(uid) {
       .map(([label, key]) => {
         const value = Array.isArray(user[key])
           ? user[key].join(', ')
-          : String(user[key]);
+          : (typeof user[key] === 'object'
+              ? JSON.stringify(plainObject(user[key]))
+              : String(user[key]));
         return '<div class="profile-detail-item"><span>' +
           esc(label) + '</span><strong>' + esc(value) +
           '</strong></div>';
       }).join('');
 
-    const vipActive = user.isVip === true &&
-      (!user.vipUntil || millis(user.vipUntil) > Date.now());
-    const accessStatus = user.adminBlocked === true
-      ? 'Uygulama erişimi kapalı'
-      : 'Uygulama erişimi açık';
-    const vipStatus = vipActive
-      ? (user.vipUntil
-          ? 'VIP · ' + dateText(user.vipUntil) + ' tarihine kadar'
-          : 'VIP · Süresiz')
-      : (user.isVip === true ? 'VIP süresi dolmuş' : 'Standart üyelik');
+    const accountFields = [
+      ['Kayıt tarihi', user.createdAt ? dateText(user.createdAt) : 'Kayıt tarihi yok'],
+      ['Son görülme', user.lastSeen ? dateText(user.lastSeen) : 'Son görülme bilgisi yok'],
+      ['Hesap aktivitesi', activityText],
+      ['Profil durumu', profileStatus],
+      ['E-posta doğrulaması', user.emailOtpVerified === true ? 'Doğrulandı' : 'Doğrulanmadı / bilinmiyor'],
+      ['Fotoğraf sayısı', String(photos.length)],
+      ['Video sayısı', String(videos.length)]
+    ];
+    if (user.vipPlan) accountFields.push(['VIP planı', String(user.vipPlan)]);
+    if (user.vipGrantedAt) accountFields.push(['VIP veriliş tarihi', dateText(user.vipGrantedAt)]);
+    if (user.vipGrantedBy) accountFields.push(['VIP veren yönetici UID', String(user.vipGrantedBy)]);
+    if (user.adminBlockedAt) accountFields.push(['Erişim engeli tarihi', dateText(user.adminBlockedAt)]);
+    if (user.adminBlockedBy) accountFields.push(['Engeli koyan yönetici UID', String(user.adminBlockedBy)]);
+
+    const accountMarkup = accountFields.map(([label, value]) =>
+      '<div class="profile-detail-item"><span>' + esc(label) +
+      '</span><strong>' + esc(value) + '</strong></div>'
+    ).join('');
+
+    const metric = (label, value, note) =>
+      '<div class="profile-history-metric"><span>' + esc(label) +
+      '</span><strong>' + esc(String(value)) +
+      '</strong><small>' + esc(note) + '</small></div>';
 
     const photoMarkup = photos.length
       ? '<div class="profile-modal-photos">' + photos.map((src, index) =>
@@ -479,12 +574,73 @@ async function openUserProfile(uid) {
         ).join('') + '</div>'
       : '<div class="hint">Profil fotoğrafı bulunamadı.</div>';
 
+    const recentReportsMarkup = reportsReceived.length
+      ? reportsReceived.slice(0, 8).map(report =>
+          '<article class="profile-history-row"><div class="profile-history-row-top">' +
+            '<strong>' + esc(report.category || 'Kategori belirtilmemiş') + '</strong>' +
+            statusPill(report.status || 'pending') +
+          '</div><p>' + esc(report.details || 'Açıklama eklenmemiş') +
+          '</p><small>' + esc(dateText(report.createdAt)) +
+          ' · Bildiren UID: ' + esc(report.reporterId || 'Bilinmiyor') +
+          '</small></article>'
+        ).join('')
+      : '<div class="profile-history-empty">Bu kullanıcı hakkında kayıtlı şikâyet yok.</div>';
+
+    const blockEvents = [
+      ...blocksMade.map(item => ({...item, direction:'made'})),
+      ...blocksReceived.map(item => ({...item, direction:'received'}))
+    ].sort((a,b) => millis(b.createdAt)-millis(a.createdAt));
+    const blocksMarkup = blockEvents.length
+      ? blockEvents.slice(0, 10).map(item => {
+          const label = item.direction === 'made'
+            ? 'Bu kullanıcı engelledi'
+            : 'Bu kullanıcı engellendi';
+          const otherUid = item.direction === 'made'
+            ? item.blockedId
+            : item.blockerId;
+          return '<article class="profile-history-row"><div class="profile-history-row-top">' +
+            '<strong>' + esc(label) + '</strong><span class="tag">' +
+            esc(item.source || 'Kaynak belirtilmemiş') +
+            '</span></div><small>Diğer kullanıcı UID: ' + esc(otherUid || 'Bilinmiyor') +
+            ' · ' + esc(dateText(item.createdAt)) + '</small></article>';
+        }).join('')
+      : '<div class="profile-history-empty">Bu kullanıcı için engelleme kaydı yok.</div>';
+
+    const actionLabels = {
+      vip_granted:'VIP verildi',
+      vip_revoked:'VIP kaldırıldı',
+      user_blocked:'Uygulama erişimi engellendi',
+      user_unblocked:'Uygulama erişimi açıldı',
+      verification_approved:'Profil doğrulandı',
+      verification_rejected:'Doğrulama reddedildi'
+    };
+    const auditMarkup = auditRows.length
+      ? auditRows.slice(0, 12).map(log => {
+          const detailText = JSON.stringify(plainObject(log.details || {}));
+          return '<article class="profile-history-row"><div class="profile-history-row-top">' +
+            '<strong>' + esc(actionLabels[log.action] || log.action || 'Yönetici işlemi') +
+            '</strong><span class="tag">' + esc(log.adminEmail || log.adminUid || 'Yönetici') +
+            '</span></div><small>' + esc(dateText(log.createdAt)) + '</small>' +
+            '<p class="profile-history-detail">' + esc(detailText) +
+            '</p></article>';
+        }).join('')
+      : '<div class="profile-history-empty">Bu kullanıcıyla eşleşen yönetici işlemi bulunamadı.</div>';
+
+    const historyWarnings = [
+      reportsReceivedResult.available,
+      reportsFiledResult.available,
+      blocksMadeResult.available,
+      blocksReceivedResult.available,
+      auditResult.available
+    ].every(Boolean) ? '' :
+      '<div class="notice">Bazı geçmiş kayıtları okunamadı. Profil bilgileri yine de gösteriliyor; eksik bölümler veritabanı erişimi veya kayıt bulunmamasından kaynaklanabilir.</div>';
+
     overlay.innerHTML =
       '<section class="profile-modal" role="dialog" aria-modal="true" ' +
       'aria-labelledby="profile-modal-title">' +
         '<header class="profile-modal-head"><div>' +
           '<div class="page-kicker">VYRA · USER PROFILE</div>' +
-          '<h2 id="profile-modal-title">Kullanıcı profili</h2></div>' +
+          '<h2 id="profile-modal-title">Kullanıcı profili ve geçmişi</h2></div>' +
           '<button class="btn btn-ghost btn-small" id="close-profile-modal" ' +
           'type="button" aria-label="Kapat">✕</button></header>' +
         '<div class="profile-modal-user">' +
@@ -493,18 +649,61 @@ async function openUserProfile(uid) {
               esc(display.slice(0, 1).toLocaleUpperCase('tr-TR'))) +
           '</div><div class="profile-modal-user-main">' +
             '<strong>' + esc(display) + '</strong>' +
-            '<small>' + esc(user.city || 'Şehir belirtilmemiş') + '</small>' +
+            '<small>' + esc(user.city || 'Şehir belirtilmemiş') +
+              (user.age ? ' · ' + esc(user.age) + ' yaş' : '') + '</small>' +
             '<small class="uid">' + esc(user.uid || uid) + '</small>' +
-            '<span class="user-vip-state ' + (vipActive ? 'active' : 'inactive') +
-              '">' + esc(vipStatus) + '</span>' +
-            '<span class="user-vip-state ' + (user.adminBlocked ? 'expired' : 'active') +
-              '">' + esc(accessStatus) + '</span>' +
+            '<div class="profile-modal-badges">' +
+              '<span class="user-vip-state ' + (vipActive ? 'active' : 'inactive') +
+                '">' + esc(vipStatus) + '</span>' +
+              '<span class="user-vip-state ' + (user.adminBlocked ? 'expired' : 'active') +
+                '">' + esc(accessStatus) + '</span>' +
+              '<span class="user-vip-state ' + ((user.isVerified === true || user.verified === true) ? 'active' : 'inactive') +
+                '">' + esc(verifiedStatus) + '</span>' +
+            '</div>' +
           '</div></div>' +
-        photoMarkup +
-        '<div class="profile-detail-grid">' +
-          (details || '<div class="empty">Görüntülenecek profil bilgisi yok.</div>') +
-        '</div><footer class="profile-modal-foot">' +
-          '<span class="hint">Profil bilgileri Firestore üzerinden görüntülenir.</span>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Hesap özeti</h3><span class="tag">Hesap ve üyelik</span></div>' +
+          '<div class="profile-detail-grid">' + accountMarkup + '</div></section>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Güven ve topluluk geçmişi</h3><span class="tag">Kayıtlı veriler</span></div>' +
+          '<div class="profile-history-metrics">' +
+            metric('Hakkında şikâyet', reportsReceived.length, 'Toplam kayıt') +
+            metric('Bekleyen şikâyet', pendingReports, 'İnceleme bekliyor') +
+            metric('Yaptığı şikâyet', reportsFiled.length, 'Bildirim kaydı') +
+            metric('Engellediği', blocksMade.length, 'Kullanıcı') +
+            metric('Engellendiği', blocksReceived.length, 'Kayıt') +
+            metric('Yönetici işlemi', auditRows.length, 'Eşleşen kayıt') +
+          '</div></section>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Profil fotoğrafları ve videolar</h3><span class="tag">' +
+          photos.length + ' fotoğraf · ' + videos.length + ' video</span></div>' +
+          photoMarkup +
+          (videos.length ? '<div class="profile-video-list">' +
+            videos.map((item,index) => '<div class="profile-video-item">Video ' +
+              (index + 1) + ' · ' + esc(item.url ? 'Medya kaydı mevcut' : 'Bağlantı bulunamadı') +
+            '</div>').join('') + '</div>' : '') +
+        '</section>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Profil bilgileri</h3><span class="tag">' +
+          details.length + ' alan</span></div>' +
+          '<div class="profile-detail-grid">' +
+            (details || '<div class="empty">Görüntülenecek profil bilgisi yok.</div>') +
+          '</div></section>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Hakkındaki şikâyetler</h3><span class="tag">' +
+          reportsReceived.length + ' kayıt</span></div>' +
+          '<div class="profile-history-list">' + recentReportsMarkup + '</div></section>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Engelleme geçmişi</h3><span class="tag">' +
+          blockEvents.length + ' kayıt</span></div>' +
+          '<div class="profile-history-list">' + blocksMarkup + '</div></section>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Yönetici işlem geçmişi</h3><span class="tag">' +
+          auditRows.length + ' kayıt</span></div>' +
+          '<div class="profile-history-list">' + auditMarkup + '</div></section>' +
+        historyWarnings +
+        '<footer class="profile-modal-foot">' +
+          '<span class="hint">E-posta, telefon, doğum tarihi, konum koordinatı ve özel rıza alanları bu ekranda gösterilmez.</span>' +
           '<button class="btn btn-secondary btn-small" id="profile-modal-done" ' +
           'type="button">Kapat</button></footer></section>';
 
@@ -522,7 +721,6 @@ async function openUserProfile(uid) {
       ?.addEventListener('click', closeUserProfileModal);
   }
 }
-
 function renderUsers(content) {
   content.innerHTML = `
     <div class="section-head">
