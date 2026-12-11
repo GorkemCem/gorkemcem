@@ -586,6 +586,18 @@ async function openUserProfile(uid) {
         ).join('')
       : '<div class="profile-history-empty">Bu kullanıcı hakkında kayıtlı şikâyet yok.</div>';
 
+    const submittedReportsMarkup = reportsFiled.length
+      ? reportsFiled.slice(0, 8).map(report =>
+          '<article class="profile-history-row"><div class="profile-history-row-top">' +
+            '<strong>' + esc(report.category || 'Kategori belirtilmemiş') + '</strong>' +
+            statusPill(report.status || 'pending') +
+          '</div><p>' + esc(report.details || 'Açıklama eklenmemiş') +
+          '</p><small>' + esc(dateText(report.createdAt)) +
+          ' · Bildirilen kullanıcı UID: ' + esc(report.reportedUserId || 'Bilinmiyor') +
+          '</small></article>'
+        ).join('')
+      : '<div class="profile-history-empty">Bu kullanıcının yaptığı şikâyet kaydı yok.</div>';
+
     const blockEvents = [
       ...blocksMade.map(item => ({...item, direction:'made'})),
       ...blocksReceived.map(item => ({...item, direction:'received'}))
@@ -694,6 +706,10 @@ async function openUserProfile(uid) {
           reportsReceived.length + ' kayıt</span></div>' +
           '<div class="profile-history-list">' + recentReportsMarkup + '</div></section>' +
         '<section class="profile-modal-section"><div class="profile-section-heading">' +
+          '<h3>Kullanıcının yaptığı şikâyetler</h3><span class="tag">' +
+          reportsFiled.length + ' kayıt</span></div>' +
+          '<div class="profile-history-list">' + submittedReportsMarkup + '</div></section>' +
+        '<section class="profile-modal-section"><div class="profile-section-heading">' +
           '<h3>Engelleme geçmişi</h3><span class="tag">' +
           blockEvents.length + ' kayıt</span></div>' +
           '<div class="profile-history-list">' + blocksMarkup + '</div></section>' +
@@ -726,7 +742,7 @@ function renderUsers(content) {
     <div class="section-head">
       <div>
         <h2>Kullanıcı yönetimi</h2>
-        <p>UID, ad veya soyad ile kullanıcı bul; VIP süresini buradan yönet.</p>
+        <p>Kullanıcı profilini, topluluk geçmişini ve VIP üyeliğini tek yerden yönet.</p>
       </div>
     </div>
     <section class="panel">
