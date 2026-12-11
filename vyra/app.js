@@ -898,7 +898,11 @@ function renderUsers(content) {
             <small>${esc(user.city || 'Şehir belirtilmemiş')}</small>
             <small class="uid">${esc(user.uid)}</small>
             <small>
-              ${user.adminBlocked ? 'Yönetici engeli aktif · Uygulama erişimi kapalı' : 'Uygulama erişimi açık'}
+              ${user.adminBlocked
+                ? (user.adminBlockedUntil
+                    ? 'Erişim kısıtlı · Bitiş: ' + esc(dateText(user.adminBlockedUntil))
+                    : 'Kalıcı uygulama engeli aktif')
+                : 'Uygulama erişimi açık'}
               · ${user.isVerified || user.verified ? 'Doğrulanmış' : 'Doğrulanmamış'}
             </small>
             <span class="user-vip-state ${vipClass}">${esc(vipText)}</span>
@@ -908,7 +912,7 @@ function renderUsers(content) {
               data-user-profile="${esc(user.uid)}" type="button">Profili aç</button>
             <button class="btn ${user.adminBlocked ? 'btn-danger' : 'btn-ghost'} btn-small"
               data-user-block="${esc(user.uid)}"
-              type="button">${user.adminBlocked ? 'Erişimi aç' : 'Uygulamayı engelle'}</button>
+              type="button">${user.adminBlocked ? 'Erişimi aç' : 'Kalıcı engelle'}</button>
             <select class="select-small vip-plan-select" data-vip-plan="${esc(user.uid)}">
               <option value="daily">Günlük · 1 gün</option>
               <option value="monthly" selected>Aylık · 30 gün</option>
@@ -920,6 +924,21 @@ function renderUsers(content) {
             ${user.isVip === true
               ? `<button class="btn btn-danger btn-small" data-vip-revoke="${esc(user.uid)}">VIP kaldır</button>`
               : ''}
+            <details class="user-moderation-details">
+              <summary>Moderasyon araçları</summary>
+              <div class="user-moderation-tools">
+                <button class="btn btn-secondary btn-small" data-user-warning="${esc(user.uid)}" type="button">Uyarı gönder</button>
+                <select class="select-small" data-user-suspension-duration="${esc(user.uid)}" aria-label="Kısıtlama süresi">
+                  <option value="24">24 saat</option>
+                  <option value="168">7 gün</option>
+                  <option value="720">30 gün</option>
+                  <option value="0">Kalıcı</option>
+                </select>
+                <input class="user-moderation-reason" data-user-suspension-reason="${esc(user.uid)}" type="text" maxlength="500" placeholder="Kısıtlama nedeni…" aria-label="Kısıtlama nedeni" />
+                <button class="btn btn-danger btn-small" data-user-suspend="${esc(user.uid)}" type="button">Kısıtlamayı uygula</button>
+              </div>
+              <small class="user-moderation-help">Uyarı uygulama içi bildirime gönderilir. Süreli kısıtlama süre bitince otomatik sona erer.</small>
+            </details>
           </div>
         </article>`;
     }).join('');
@@ -947,17 +966,99 @@ function renderUsers(content) {
         const action = currentlyBlocked ? 'unblockUser' : 'blockUser';
         const question = currentlyBlocked
           ? `${displayName(target || {})} kullanıcısının uygulama erişimi yeniden açılsın mı?`
-          : `${displayName(target || {})} kullanıcısının uygulama erişimi kapatılsın mı?`;
+          : `${displayName(target || {})} kullanıcısına kalıcı uygulama engeli uygulansın mı?`;
         if (!confirm(question)) return;
+        const reason = currentlyBlocked
+          ? ''
+          : (prompt('Kalıcı engelleme nedeni:', 'Topluluk kurallarının ihlali') || '').trim();
+        if (!currentlyBlocked && reason.length < 3) {
+          toast('Engelleme nedeni en az 3 karakter olmalı.', true);
+          return;
+        }
 
         const originalText = button.textContent;
         button.disabled = true;
         button.textContent = 'Kaydediliyor…';
         try {
-          await getVipAdmin({action, uid});
+          await getVipAdmin({action, uid, reason});
           toast(currentlyBlocked
             ? 'Kullanıcının uygulama erişimi açıldı.'
             : 'Kullanıcının uygulama erişimi engellendi.');
+          await performSearch(currentTerm);
+        } catch (error) {
+          toast(error.message || firebaseError(error), true);
+          button.disabled = false;
+          button.textContent = originalText;
+        }
+      });
+    });
+
+    box.querySelectorAll('[data-user-warning]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const uid = button.dataset.userWarning;
+        const target = rows.find(item => item.uid === uid);
+        const message = (prompt(
+          `${displayName(target || {})} kullanıcısına gönderilecek uyarı mesajı:`,
+          'Lütfen VYRA topluluk kurallarına uygun davran. Tekrarlanan ihlaller hesabına kısıtlama getirilmesine neden olabilir.'
+        ) || '').trim();
+        if (message.length < 5 || message.length > 1000) {
+          if (message) toast('Uyarı mesajı 5 ile 1000 karakter arasında olmalı.', true);
+          return;
+        }
+        const originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Gönderiliyor…';
+        try {
+          await getVipAdmin({action:'warnUser', uid, message});
+          toast('Yönetici uyarısı uygulama içi bildirime gönderildi.');
+          button.textContent = originalText;
+        } catch (error) {
+          toast(error.message || firebaseError(error), true);
+          button.disabled = false;
+          button.textContent = originalText;
+        }
+      });
+    });
+
+    box.querySelectorAll('[data-user-suspend]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const uid = button.dataset.userSuspend;
+        const target = rows.find(item => item.uid === uid);
+        const durationSelect = [...box.querySelectorAll('[data-user-suspension-duration]')]
+          .find(item => item.dataset.userSuspensionDuration === uid);
+        const reasonInput = [...box.querySelectorAll('[data-user-suspension-reason]')]
+          .find(item => item.dataset.userSuspensionReason === uid);
+        const durationHours = Number(durationSelect?.value ?? 24);
+        const reason = (reasonInput?.value || '').trim();
+        if (reason.length < 3) {
+          toast('Kısıtlama nedeni en az 3 karakter olmalı.', true);
+          reasonInput?.focus();
+          return;
+        }
+        if (target?.adminBlocked === true) {
+          toast('Kullanıcının zaten aktif bir erişim kısıtlaması var. Önce erişimi aç.', true);
+          return;
+        }
+        const durationLabel = durationHours === 0
+          ? 'kalıcı'
+          : (durationHours === 24 ? '24 saatlik' : (durationHours === 168 ? '7 günlük' : '30 günlük'));
+        if (!confirm(
+          `${displayName(target || {})} kullanıcısına ${durationLabel} erişim kısıtlaması uygulansın mı?\nNeden: ${reason}`
+        )) return;
+
+        const originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Uygulanıyor…';
+        try {
+          const result = await getVipAdmin({
+            action:'suspendUser',
+            uid,
+            durationHours,
+            reason
+          });
+          toast(result.expiresAt
+            ? `Kısıtlama uygulandı. Bitiş: ${dateText(result.expiresAt)}`
+            : 'Kalıcı erişim engeli uygulandı.');
           await performSearch(currentTerm);
         } catch (error) {
           toast(error.message || firebaseError(error), true);
