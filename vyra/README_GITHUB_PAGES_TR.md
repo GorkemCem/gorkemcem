@@ -9,7 +9,10 @@ Bu sürümde Node.js sunucusu yoktur. GitHub Pages yalnızca `index.html`, `styl
 - Kimlik doğrulama: `verification-admin` Edge Function'dan bekleyen başvuruları alır; profil fotoğrafı ve süreli selfie URL'sini gösterir; onay veya gerekçeli ret gönderir.
 - Şikâyetler: `userReports` kayıtlarını listeler, filtreler, durum ve yönetici notu günceller.
 - Engellemeler: `blocks` kayıtlarını listeler; kayıtları panelden silmez.
-- Kullanıcı arama: UID veya görünen ada göre Firestore profilini bulur.
+- Kullanıcı arama: UID, ad, soyad veya görünen ada göre Firestore profilini bulur.
+- Genişletilmiş profil görünümü: kayıt tarihi, son görülme, profil tamamlama, VIP ve doğrulama durumu, fotoğraf/video sayısı.
+- Kullanıcı geçmişi: kullanıcı hakkında yapılan şikâyetler, kullanıcının yaptığı şikâyetler için toplam sayı, engelleme kayıtları ve UID ile eşleşen yönetici işlemleri.
+- Profil ekranı e-posta, telefon, doğum tarihi, konum koordinatı, cinsel yönelim ve köken gibi özel alanları göstermez.
 - İşlem geçmişi: `adminAuditLogs` koleksiyonuna kayıt ekler ve son kayıtları gösterir.
 
 ## 1) Firebase Web uygulaması oluştur
