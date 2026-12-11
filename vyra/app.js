@@ -452,6 +452,9 @@ async function openUserProfile(uid) {
 
     const vipActive = user.isVip === true &&
       (!user.vipUntil || millis(user.vipUntil) > Date.now());
+    const accessStatus = user.adminBlocked === true
+      ? 'Uygulama erişimi kapalı'
+      : 'Uygulama erişimi açık';
     const vipStatus = vipActive
       ? (user.vipUntil
           ? 'VIP · ' + dateText(user.vipUntil) + ' tarihine kadar'
@@ -485,6 +488,8 @@ async function openUserProfile(uid) {
             '<small class="uid">' + esc(user.uid || uid) + '</small>' +
             '<span class="user-vip-state ' + (vipActive ? 'active' : 'inactive') +
               '">' + esc(vipStatus) + '</span>' +
+            '<span class="user-vip-state ' + (user.adminBlocked ? 'expired' : 'active') +
+              '">' + esc(accessStatus) + '</span>' +
           '</div></div>' +
         photoMarkup +
         '<div class="profile-detail-grid">' +
@@ -629,11 +634,9 @@ function renderUsers(content) {
       .sort((a, b) => displayName(a).localeCompare(displayName(b), 'tr'))
       .slice(0, 30);
 
-    return Promise.all(matched.map(async user => {
-      const blockId = state.uid + '_' + user.uid;
-      const blockSnap = await getDoc(doc(state.db, 'blocks', blockId))
-        .catch(() => null);
-      return {...user, adminBlocked: blockSnap?.exists() === true};
+    return matched.map(user => ({
+      ...user,
+      adminBlocked: user.adminBlocked === true
     }));
   }
 
@@ -672,7 +675,7 @@ function renderUsers(content) {
             <small>${esc(user.city || 'Şehir belirtilmemiş')}</small>
             <small class="uid">${esc(user.uid)}</small>
             <small>
-              ${user.accountDisabled ? 'Uygulama hesabı işaretli: kapalı' : 'Profil kaydı mevcut'}
+              ${user.adminBlocked ? 'Yönetici engeli aktif · Uygulama erişimi kapalı' : 'Uygulama erişimi açık'}
               · ${user.isVerified || user.verified ? 'Doğrulanmış' : 'Doğrulanmamış'}
             </small>
             <span class="user-vip-state ${vipClass}">${esc(vipText)}</span>
@@ -682,7 +685,7 @@ function renderUsers(content) {
               data-user-profile="${esc(user.uid)}" type="button">Profili aç</button>
             <button class="btn ${user.adminBlocked ? 'btn-danger' : 'btn-ghost'} btn-small"
               data-user-block="${esc(user.uid)}"
-              type="button">${user.adminBlocked ? 'Engeli kaldır' : 'Engelle'}</button>
+              type="button">${user.adminBlocked ? 'Erişimi aç' : 'Uygulamayı engelle'}</button>
             <select class="select-small vip-plan-select" data-vip-plan="${esc(user.uid)}">
               <option value="daily">Günlük · 1 gün</option>
               <option value="monthly" selected>Aylık · 30 gün</option>
