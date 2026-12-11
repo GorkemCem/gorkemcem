@@ -710,6 +710,49 @@ function renderUsers(content) {
         </article>`;
     }).join('');
 
+    box.querySelectorAll('[data-user-profile]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const uid = button.dataset.userProfile;
+        const originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Açılıyor…';
+        try {
+          await openUserProfile(uid);
+        } finally {
+          button.disabled = false;
+          button.textContent = originalText;
+        }
+      });
+    });
+
+    box.querySelectorAll('[data-user-block]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const uid = button.dataset.userBlock;
+        const target = rows.find(item => item.uid === uid);
+        const currentlyBlocked = target?.adminBlocked === true;
+        const action = currentlyBlocked ? 'unblockUser' : 'blockUser';
+        const question = currentlyBlocked
+          ? `${displayName(target || {})} kullanıcısının uygulama erişimi yeniden açılsın mı?`
+          : `${displayName(target || {})} kullanıcısının uygulama erişimi kapatılsın mı?`;
+        if (!confirm(question)) return;
+
+        const originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Kaydediliyor…';
+        try {
+          await getVipAdmin({action, uid});
+          toast(currentlyBlocked
+            ? 'Kullanıcının uygulama erişimi açıldı.'
+            : 'Kullanıcının uygulama erişimi engellendi.');
+          await performSearch(currentTerm);
+        } catch (error) {
+          toast(error.message || firebaseError(error), true);
+          button.disabled = false;
+          button.textContent = originalText;
+        }
+      });
+    });
+
     box.querySelectorAll('[data-vip-grant]').forEach(button => {
       button.addEventListener('click', async () => {
         const uid = button.dataset.vipGrant;
