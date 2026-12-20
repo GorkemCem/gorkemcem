@@ -13,6 +13,13 @@ function isAdmin() {
   return signedIn() && request.auth.token.admin == true;
 }
 
+// Compatibility-test question bank: signed-in users can read the pool;
+// only admins can create, edit, or disable questions.
+match /compatibilityQuestions/{questionId} {
+  allow read: if signedIn();
+  allow create, update, delete: if isAdmin();
+}
+
 match /userReports/{reportId} {
   allow read: if isAdmin();
   allow update: if isAdmin();
