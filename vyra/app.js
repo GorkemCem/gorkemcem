@@ -27,6 +27,7 @@ const navItems = [
   ['blocks', '⊘', 'Engellemeler'],
   ['users', '♙', 'Kullanıcılar'],
   ['audit', '≋', 'İşlem Geçmişi'],
+  ['compatibilityQuestions', '♡', 'Uyum Testi Soruları'],
 ];
 
 function esc(value) {
@@ -159,7 +160,7 @@ function renderShell() {
 
 function setActiveNav(page) {
   document.querySelectorAll('.nav-btn').forEach(button => button.classList.toggle('active', button.dataset.page === page));
-  const titles = {overview:'Genel Bakış',verifications:'Kimlik Doğrulamaları',reports:'Şikâyet Yönetimi',blocks:'Engelleme Kayıtları',users:'Kullanıcı Yönetimi',audit:'Yönetici İşlem Geçmişi'};
+  const titles = {overview:'Genel Bakış',verifications:'Kimlik Doğrulamaları',reports:'Şikâyet Yönetimi',blocks:'Engelleme Kayıtları',users:'Kullanıcı Yönetimi',audit:'Yönetici İşlem Geçmişi',compatibilityQuestions:'Uyum Testi Soruları'};
   const title = document.getElementById('page-title');
   if (title) title.textContent = titles[page] || 'Yönetim';
 }
@@ -177,6 +178,7 @@ async function loadPage(page) {
     else if (page === 'blocks') await renderBlocks(content);
     else if (page === 'users') renderUsers(content);
     else if (page === 'audit') await renderAudit(content);
+    else if (page === 'compatibilityQuestions') await renderCompatibilityQuestions(content);
   } catch (error) {
     content.innerHTML = `<section class="panel"><div class="empty"><div class="big">⚠</div>${esc(firebaseError(error))}<br><br><button class="btn btn-secondary btn-small" id="retry-page">Tekrar dene</button></div></section>`;
     document.getElementById('retry-page')?.addEventListener('click', () => loadPage(page));
@@ -1164,6 +1166,156 @@ function renderUsers(content) {
     event.preventDefault();
     performSearch(input.value);
   });
+}
+
+const DEFAULT_COMPATIBILITY_QUESTIONS = [
+  'Birlikte yeni yerler keşfetmeyi sever misiniz?',
+  'Boş zamanlarınızı çoğunlukla benzer şekilde mi değerlendirirsiniz?',
+  'Önemli konuları açıkça konuşabildiğinizi düşünüyor musunuz?',
+  'Geleceğe dair beklentilerinizin benzer olduğunu düşünüyor musunuz?',
+  'Birlikteyken kendiniz gibi davranabildiğinizi hissediyor musunuz?',
+  'Anlaşmazlıkları sakin şekilde çözebileceğinize inanıyor musunuz?',
+  'Birbirinizin kişisel alanına ve sınırlarına saygı duyuyor musunuz?',
+  'Bu kişiyle yeniden tanışmak ister miydiniz?',
+  'Yeni şeyler denemek size heyecan verir mi?',
+  'Bir plan son anda değiştiğinde kolayca uyum sağlayabilir misiniz?',
+  'Birlikte sessiz vakit geçirmek de size iyi gelir mi?',
+  'Özel günleri kutlamayı önemser misiniz?',
+  'Duygularınızı konuşarak paylaşmak sizin için kolay mı?',
+  'Birlikte yemek yapmaktan keyif alır mısınız?',
+  'Tatil planlarında benzer şeylerden hoşlanır mısınız?',
+  'Arkadaşlarınızla vakit geçirirken birbirinize alan tanıyabilir misiniz?',
+  'Bir karar alırken karşılıklı fikir alışverişi yapmayı sever misiniz?',
+  'Gün içinde birbirinize küçük mesajlar atmak hoşunuza gider mi?',
+  'Birlikte doğada vakit geçirmekten hoşlanır mısınız?',
+  'İlişkide güvenin en önemli konulardan biri olduğuna katılıyor musunuz?'
+];
+
+async function renderCompatibilityQuestions(content) {
+  const questionsRef = collection(state.db, 'compatibilityQuestions');
+  let snapshot = await getDocs(questionsRef);
+
+  // The original app questions are copied into Firestore once, so they can be managed here.
+  if (snapshot.empty) {
+    content.innerHTML = '<div class="empty">İlk soru havuzu hazırlanıyor…</div>';
+    await Promise.all(DEFAULT_COMPATIBILITY_QUESTIONS.map(text => addDoc(questionsRef, {
+      text,
+      active: true,
+      createdBy: state.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    })));
+    snapshot = await getDocs(questionsRef);
+  }
+
+  const questions = snapshot.docs
+    .map(questionDoc => ({id: questionDoc.id, ...questionDoc.data()}))
+    .sort((a, b) => String(a.text || '').localeCompare(String(b.text || ''), 'tr'));
+  const activeCount = questions.filter(question => question.active !== false).length;
+  content.innerHTML = `
+    <div class="section-head">
+      <div><h2>Karşılıklı uyum testi</h2><p>Aktif havuzdan her yeni test için rastgele 8 soru seçilir. Seçilen sorular test boyunca sabit kalır.</p></div>
+      <span class="tag">${activeCount} aktif · ${questions.length} toplam</span>
+    </div>
+    ${activeCount < 8 ? '<div class="notice"><strong>En az 8 aktif soru gerekli.</strong><br>Yeni testlerin başlayabilmesi için soru ekle veya kapalı soruları yeniden etkinleştir.</div>' : ''}
+    <section class="panel">
+      <div class="panel-head"><div><h2>Yeni soru ekle</h2><p>Soru evet/hayır ile cevaplanabilir olmalı.</p></div></div>
+      <form id="compatibility-question-form" class="question-add-form">
+        <textarea id="new-compatibility-question" maxlength="240" rows="2" required placeholder="Yeni evet/hayır sorusunu yaz…"></textarea>
+        <button class="btn btn-primary" type="submit">+ Soruyu ekle</button>
+      </form>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Soru havuzu</h2><p>Mevcut soruları düzenleyebilir veya yeni testlerde kullanılmalarını açıp kapatabilirsin.</p></div></div>
+      <div class="question-list">
+        ${questions.map(question => `
+          <article class="question-row ${question.active === false ? 'inactive' : ''}">
+            <textarea maxlength="240" rows="2" data-question-text="${esc(question.id)}">${esc(question.text || '')}</textarea>
+            <div class="question-row-actions">
+              <span class="status ${question.active === false ? 'status-dismissed' : 'status-approved'}">${question.active === false ? 'Kapalı' : 'Aktif'}</span>
+              <button class="btn btn-secondary btn-small" data-save-question="${esc(question.id)}">Kaydet</button>
+              <button class="btn btn-ghost btn-small" data-toggle-question="${esc(question.id)}" data-active="${question.active !== false}">${question.active === false ? 'Etkinleştir' : 'Kapat'}</button>
+            </div>
+          </article>`).join('')}
+      </div>
+    </section>`;
+
+  content.querySelector('#compatibility-question-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const input = content.querySelector('#new-compatibility-question');
+    const text = input.value.trim();
+    if (!text) return;
+    if (questions.some(question => String(question.text || '').trim().toLocaleLowerCase('tr') === text.toLocaleLowerCase('tr'))) {
+      toast('Bu soru zaten havuzda var.', true);
+      return;
+    }
+    const button = event.submitter;
+    button.disabled = true;
+    try {
+      await addDoc(questionsRef, {
+        text,
+        active: true,
+        createdBy: state.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      toast('Soru eklendi.');
+      await writeAudit('compatibility_question_added', {text});
+      await renderCompatibilityQuestions(content);
+    } catch (error) {
+      toast(firebaseError(error), true);
+      button.disabled = false;
+    }
+  });
+
+  content.querySelectorAll('[data-save-question]').forEach(button => button.addEventListener('click', async () => {
+    const id = button.dataset.saveQuestion;
+    const input = content.querySelector(`[data-question-text="${CSS.escape(id)}"]`);
+    const text = input?.value.trim() || '';
+    if (!text) { toast('Soru metni boş olamaz.', true); return; }
+    if (questions.some(question => question.id !== id && String(question.text || '').trim().toLocaleLowerCase('tr') === text.toLocaleLowerCase('tr'))) {
+      toast('Bu soru zaten havuzda var.', true);
+      return;
+    }
+    button.disabled = true;
+    try {
+      await updateDoc(doc(state.db, 'compatibilityQuestions', id), {
+        text,
+        updatedBy: state.uid,
+        updatedAt: serverTimestamp()
+      });
+      toast('Soru güncellendi. Devam eden testlerin soruları değişmez.');
+      await writeAudit('compatibility_question_updated', {questionId: id});
+      await renderCompatibilityQuestions(content);
+    } catch (error) {
+      toast(firebaseError(error), true);
+      button.disabled = false;
+    }
+  }));
+
+  content.querySelectorAll('[data-toggle-question]').forEach(button => button.addEventListener('click', async () => {
+    const id = button.dataset.toggleQuestion;
+    const question = questions.find(item => item.id === id);
+    const willBeActive = question?.active === false;
+    if (!willBeActive && activeCount <= 8) {
+      toast('Test için en az 8 aktif soru bırakmalısın.', true);
+      return;
+    }
+    button.disabled = true;
+    try {
+      await updateDoc(doc(state.db, 'compatibilityQuestions', id), {
+        active: willBeActive,
+        updatedBy: state.uid,
+        updatedAt: serverTimestamp()
+      });
+      toast(willBeActive ? 'Soru yeniden etkin.' : 'Soru kapatıldı.');
+      await writeAudit('compatibility_question_toggled', {questionId: id, active: willBeActive});
+      await renderCompatibilityQuestions(content);
+    } catch (error) {
+      toast(firebaseError(error), true);
+      button.disabled = false;
+    }
+  }));
 }
 
 async function renderAudit(content) {
