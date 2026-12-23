@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: gorkemcem-mp4
+    runtime: docker
+    dockerfilePath: ./mp4/Dockerfile
+    dockerContext: .
+    plan: free
